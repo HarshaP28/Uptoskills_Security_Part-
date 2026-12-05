@@ -9,14 +9,20 @@ from __future__ import annotations
 import uuid
 from typing import Any, Literal
 
+# pyrefly: ignore[missing-import]
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+
+# pyrefly: ignore[missing-import]
 from pydantic import BaseModel, Field
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.metrics import SECURITY_BLOCKS_TOTAL
 from app.db.models import Conversation, Message, SecurityEvent, UsageLedger
 from app.db.session import get_db
+from app.security.abuse_guard import abuse_store
 from app.security.auth import (
     CallerIdentity,
     hash_value,
@@ -24,6 +30,7 @@ from app.security.auth import (
     resolve_caller_identity,
     verify_owner,
 )
+from app.security.csrf_guard import enforce_csrf_for_cookie_auth
 from app.security.input_guard import detect_sqli_or_xss, sanitize_user_text
 from app.security.prompt_defense import detect_prompt_injection
 from app.security.rate_limit import check_daily_token_budget, enforce_rate_limit
@@ -65,7 +72,9 @@ async def ai_chat(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     settings = get_settings()
+    enforce_csrf_for_cookie_auth(request)
     ip_h = hash_value(request.client.host if request.client else "unknown")[:24]
+    abuse_store.assert_not_quarantined(ip_h)
 
     # 1. Reuse existing website auth: interns_os / authenticated assistants strictly require valid website auth
     if body.assistant == "interns_os" or authorization or request.headers.get("cookie") or x_session_token:
@@ -100,6 +109,7 @@ async def ai_chat(
     # 3. Deterministic SQLi / XSS check
     bad_input, bad_reason = detect_sqli_or_xss(body.messages[-1].content)
     if bad_input:
+        abuse_store.record_strike(ip_h)
         SECURITY_BLOCKS_TOTAL.labels(layer="input_guard", reason=bad_reason or "sqli_xss").inc()
         db.add(
             SecurityEvent(
@@ -116,6 +126,7 @@ async def ai_chat(
     # 4. Deterministic Prompt Injection & Jailbreak Defense
     injected, inj_reason = detect_prompt_injection(latest_text)
     if injected:
+        abuse_store.record_strike(ip_h)
         SECURITY_BLOCKS_TOTAL.labels(layer="prompt_defense", reason=inj_reason or "prompt_injection").inc()
         db.add(
             SecurityEvent(

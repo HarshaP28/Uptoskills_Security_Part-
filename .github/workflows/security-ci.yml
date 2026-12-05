@@ -43,3 +43,20 @@ jobs:
       - name: Install, test, and audit SDK
         working-directory: security_sdk
         run: npm install && npm test && npm run build && npm audit --audit-level=high
+
+  secret-and-container-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build Docker image
+        run: docker build -t uptoskills-security-gateway:ci .
+      - name: Trivy Container Vulnerability Scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: uptoskills-security-gateway:ci
+          severity: CRITICAL,HIGH
+          exit-code: "1"

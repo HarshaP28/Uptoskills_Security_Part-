@@ -16,12 +16,17 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+
+# pyrefly: ignore[missing-import]
 import jwt
 from cryptography.fernet import Fernet, InvalidToken
+
+# pyrefly: ignore[missing-import]
 from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.core.config import get_settings
 from app.core.metrics import AUTH_FAILURES_TOTAL
+from app.security.abuse_guard import abuse_store
 
 
 @dataclass
@@ -86,6 +91,8 @@ def verify_scoped_token(token: str, expected_type: str) -> dict[str, Any]:
     payload = jwt.decode(token, settings.gateway_signing_secret, algorithms=["HS256"])
     if payload.get("type") != expected_type:
         raise jwt.InvalidTokenError("Unexpected token type")
+    if abuse_store.is_jti_revoked(payload.get("jti")):
+        raise jwt.InvalidTokenError("Token has been revoked")
     return payload
 
 

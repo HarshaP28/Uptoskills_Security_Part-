@@ -4,13 +4,19 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+# pyrefly: ignore[missing-import]
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy import select
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Conversation, Message
 from app.db.session import get_db
 from app.security.auth import CallerIdentity, resolve_caller_identity, verify_owner
+from app.security.csrf_guard import enforce_csrf_for_cookie_auth
 
 router = APIRouter(prefix="/api/ai/conversations", tags=["conversations"])
 
@@ -71,9 +77,11 @@ async def get_my_conversation_messages(
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_my_conversation(
     conversation_id: UUID,
+    request: Request,
     caller: CallerIdentity = Depends(resolve_caller_identity),
     db: AsyncSession = Depends(get_db),
 ) -> None:
+    enforce_csrf_for_cookie_auth(request)
     conv = await db.get(Conversation, conversation_id)
     if not conv or conv.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")

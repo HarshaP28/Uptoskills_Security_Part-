@@ -5,9 +5,16 @@ import base64
 import uuid
 from typing import Literal
 
+# pyrefly: ignore[missing-import]
 import jwt
+
+# pyrefly: ignore[missing-import]
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, status
+
+# pyrefly: ignore[missing-import]
 from pydantic import BaseModel, Field
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -15,6 +22,7 @@ from app.core.metrics import SECURITY_BLOCKS_TOTAL
 from app.db.models import Conversation, Message, SecurityEvent
 from app.db.session import get_db, get_session_factory
 from app.security.auth import CallerIdentity, hash_value, resolve_caller_identity, verify_owner
+from app.security.csrf_guard import enforce_csrf_for_cookie_auth
 from app.security.input_guard import detect_sqli_or_xss, sanitize_user_text
 from app.security.prompt_defense import detect_prompt_injection
 from app.security.rate_limit import check_daily_token_budget, enforce_rate_limit
@@ -42,9 +50,11 @@ class VoiceTurnIn(BaseModel):
 @router.post("/token", dependencies=[Depends(enforce_rate_limit("voice"))])
 async def create_voice_token(
     body: VoiceTokenIn,
+    request: Request,
     caller: CallerIdentity = Depends(resolve_caller_identity),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    enforce_csrf_for_cookie_auth(request)
     if body.conversation_id:
         conv = await db.get(Conversation, body.conversation_id)
         if not conv or conv.deleted_at is not None:
@@ -84,6 +94,7 @@ async def secure_voice_turn(
     caller: CallerIdentity = Depends(resolve_caller_identity),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    enforce_csrf_for_cookie_auth(request)
     conv = await db.get(Conversation, body.conversation_id)
     if not conv or conv.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")

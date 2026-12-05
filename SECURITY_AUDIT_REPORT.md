@@ -12,7 +12,9 @@ Inspected the deployed frontend at `https://uptoskill-ai-chatbot.vercel.app/` an
 |---|---|---|
 | **Secrets & Env Safety** | `security_backend/app/core/config.py`, `.env.example`, `.gitignore` | Fails startup in `production` if `GATEWAY_SIGNING_SECRET` uses dev default, `REQUIRE_HTTPS=false`, or non-HTTPS CORS origin; excludes `.env`, `.venv`, `node_modules`, `*.db`. |
 | **Auth Reuse & Cross-User Isolation** | `security_backend/app/security/auth.py`, `api/conversations.py` | Verifies existing website Bearer/cookie credentials via `/api/auth/me`; enforces auth (`401`) on `interns_os`, uploads & admin routes; enforces strict owner checks (`403`) on conversation read/write/delete. |
-| **Input Validation, SQLi, XSS & SSRF** | `security_backend/app/security/input_guard.py`, `db/models.py` | Length caps, null/control-char removal, `bleach` HTML stripping, SQLi/XSS pattern blocking (`400`), parameterized SQLAlchemy ORM only, SSRF `https://` allowlist & non-public/metadata IP blocking. |
+| **Input Validation, Unicode, SQLi, XSS & SSRF** | `security_backend/app/security/input_guard.py`, `db/models.py` | NFKC normalization, zero-width/bidi strip, Cyrillic homoglyph folding, length caps, `bleach` HTML stripping, SQLi/XSS blocking (`400`), parameterized SQLAlchemy ORM only, SSRF `https://` allowlist. |
+| **CSRF, Token Revocation & Abuse Quarantine** | `security_backend/app/security/csrf_guard.py`, `abuse_guard.py`, `api/security_ops.py` | Cookie-auth `Origin`/`Referer` CSRF validation (`403`), server-side JWT `jti` revocation (`/api/ai/tokens/revoke`), and 5-strike temporary quarantine (`429` + `Retry-After`). |
+| **Container & CI/CD DevSecOps** | `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `infra/nginx.conf`, `.github/workflows/security-ci.yml` | Non-root container (`appuser`), Nginx edge body/rate limits, Gitleaks secret scan, and Trivy HIGH/CRITICAL container image scan. |
 | **Prompt Injection & Jailbreak Defense** | `security_backend/app/security/prompt_defense.py` | Deterministic detection of instruction override, system-prompt extraction, DAN/jailbreak mode, base64-smuggled injections, and `<untrusted_evidence>` delimiter spoofing. |
 | **AI Output Safety & Data Filtering** | `security_backend/app/security/output_safety.py` | Strips XSS, redacts leaked OpenAI/Gemini/GitHub keys, JWTs, server paths, and private PII (preserving `info@uptoskills.com`), and removes non-allowlisted external URLs. |
 | **Rate Limiting & Token Budget** | `security_backend/app/security/rate_limit.py` | Redis sliding-window rate limiter (with bounded dev fallback) returning `429` + `Retry-After`, plus `DAILY_TOKEN_BUDGET` tracking. |
@@ -24,11 +26,16 @@ Inspected the deployed frontend at `https://uptoskill-ai-chatbot.vercel.app/` an
 ## 3. Verification & Scan Results
 
 All checks executed cleanly after the final code edits:
-- **Backend Pytest (`pytest -v --cov=app`)**: **29/29 passed** (`14.69s`, `79%` total coverage across `978` statements; `100%` on `output_safety.py`, `metrics.py`, `models.py`).
+- **Backend Pytest (`pytest -v --cov=app`)**: **31/31 passed** (`24.02s`, `80%` total coverage across `1,096` statements; `100%` on `output_safety.py`, `metrics.py`, `models.py`; `92%` on `abuse_guard.py`; `85%` on `csrf_guard.py`).
 - **Backend Lint (`ruff check app tests`)**: **Passed** (`All checks passed!`).
-- **Backend SAST (`bandit -r app -ll`)**: **Passed** (`No issues identified`, `0` Medium, `0` High across `1,579` lines).
+- **Backend SAST (`bandit -r app -ll`)**: **Passed** (`No issues identified`, `0` Medium, `0` High across `1,724` lines).
 - **Python Dependency CVE Scan (`pip-audit -r requirements.txt`)**: **Passed** (`No known vulnerabilities found`).
 - **Frontend SDK (`vitest run`, `tsc`, `npm audit`)**: **2/2 Vitest passed**, TypeScript build succeeded, **`0 vulnerabilities`**.
+
+## 4. Architecture & Workflow Visual Diagrams
+
+- [Security Architecture (PNG)](docs/images/uptoskills-security-architecture.png) / [SVG](docs/images/uptoskills-security-architecture.svg)
+- [End-to-End Security Workflow (PNG)](docs/images/uptoskills-ai-security-workflow.png) / [SVG](docs/images/uptoskills-ai-security-workflow.svg)
 
 ## 4. Remaining Risks & Limitations
 

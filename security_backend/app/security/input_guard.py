@@ -4,11 +4,28 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import unicodedata
 from urllib.parse import urlparse
 
 import bleach
 
 from app.core.config import get_settings
+
+_ZERO_WIDTH_BIDI_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_CONFUSABLES_TRANS = str.maketrans(
+    {
+        "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "і": "i", "х": "x", "у": "y", "к": "k",
+        "А": "A", "Е": "E", "О": "O", "Р": "P", "С": "C", "І": "I", "Х": "X", "К": "K", "М": "M",
+        "Т": "T", "В": "B", "Н": "H",
+    }
+)
+
+
+def normalize_for_security_scan(raw: str) -> str:
+    """Normalize NFKC, strip invisible zero-width/bidi overrides, and fold homoglyphs."""
+    stripped = _ZERO_WIDTH_BIDI_RE.sub("", raw or "")
+    nfkc = unicodedata.normalize("NFKC", stripped)
+    return nfkc.translate(_CONFUSABLES_TRANS)
 
 _SQLI_PATTERNS = [
     re.compile(r"\bunion\s+(all\s+)?select\b", re.I),
@@ -27,8 +44,9 @@ _XSS_PATTERNS = [
 def sanitize_user_text(raw: str, max_len: int | None = None) -> str:
     settings = get_settings()
     limit = max_len or settings.max_message_chars
-    # Remove null bytes and ASCII control characters except newline/tab
-    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", raw or "")
+    # Remove null bytes, zero-width/bidi spoofing chars, and ASCII control characters
+    cleaned = _ZERO_WIDTH_BIDI_RE.sub("", raw or "")
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", cleaned)
     cleaned = bleach.clean(cleaned, tags=[], attributes={}, strip=True)
     return cleaned.strip()[:limit]
 
@@ -36,11 +54,12 @@ def sanitize_user_text(raw: str, max_len: int | None = None) -> str:
 def detect_sqli_or_xss(text: str) -> tuple[bool, str | None]:
     if not text:
         return False, None
+    normalized = normalize_for_security_scan(text)
     for pat in _XSS_PATTERNS:
-        if pat.search(text):
+        if pat.search(normalized):
             return True, "xss_payload_detected"
     for pat in _SQLI_PATTERNS:
-        if pat.search(text):
+        if pat.search(normalized):
             return True, "sql_injection_payload_detected"
     return False, None
 

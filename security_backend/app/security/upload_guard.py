@@ -6,6 +6,7 @@ import os
 import re
 from dataclasses import dataclass
 
+# pyrefly: ignore[missing-import]
 import pymupdf
 
 from app.core.config import get_settings

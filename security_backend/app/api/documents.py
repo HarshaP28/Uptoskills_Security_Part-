@@ -1,13 +1,17 @@
 """Secured document upload endpoint with magic-byte, MIME, size, and injection scanning."""
 from __future__ import annotations
 
+# pyrefly: ignore[missing-import]
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.metrics import SECURITY_BLOCKS_TOTAL
 from app.db.models import SecurityEvent, UploadedDocument
 from app.db.session import get_db
 from app.security.auth import CallerIdentity, hash_value, require_authenticated_user
+from app.security.csrf_guard import enforce_csrf_for_cookie_auth
 from app.security.rate_limit import enforce_rate_limit
 from app.security.upload_guard import validate_and_extract_upload
 
@@ -25,6 +29,7 @@ async def upload_study_document(
     caller: CallerIdentity = Depends(require_authenticated_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    enforce_csrf_for_cookie_auth(request)
     raw = await file.read()
     try:
         validated = validate_and_extract_upload(

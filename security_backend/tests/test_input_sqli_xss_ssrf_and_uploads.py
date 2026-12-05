@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+# pyrefly: ignore[missing-import]
 import pymupdf
 import pytest
 from httpx import ASGITransport, AsyncClient

@@ -1,14 +1,20 @@
 """Security monitoring, health, and Prometheus metrics endpoints."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Response
+# pyrefly: ignore[missing-import]
+from fastapi import APIRouter, Depends, Header, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy import select
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import SecurityEvent
 from app.db.session import db_healthy, get_db
-from app.security.auth import CallerIdentity, require_admin_role
+from app.security.abuse_guard import abuse_store
+from app.security.auth import CallerIdentity, require_admin_role, verify_scoped_token
 
 router = APIRouter(prefix="/api/ai", tags=["security-ops"])
 
@@ -22,6 +28,27 @@ async def health_check() -> dict[str, str]:
 @router.get("/metrics", dependencies=[Depends(require_admin_role)])
 async def metrics() -> Response:
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@router.post("/tokens/revoke")
+async def revoke_current_token(
+    authorization: str | None = Header(default=None),
+    x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
+) -> dict[str, str]:
+    raw = ""
+    expected_type = "public_session"
+    if authorization and authorization.lower().startswith("bearer "):
+        raw = authorization.split(" ", 1)[1].strip()
+        expected_type = "website_user"
+    elif x_session_token:
+        raw = x_session_token
+    if raw:
+        try:
+            payload = verify_scoped_token(raw, expected_type=expected_type)
+            abuse_store.revoke_jti(str(payload.get("jti", "")))
+        except Exception:  # noqa: BLE001
+            pass
+    return {"status": "revoked"}
 
 
 @router.get("/security/events")

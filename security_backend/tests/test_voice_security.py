@@ -4,6 +4,8 @@ import base64
 import struct
 
 import pytest
+
+# pyrefly: ignore[missing-import]
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 

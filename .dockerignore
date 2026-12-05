@@ -1,0 +1,15 @@
+.git
+.venv
+security_backend/.venv
+node_modules
+security_sdk/node_modules
+security_sdk/dist
+__pycache__
+*.pyc
+*.db
+*.sqlite*
+.env
+.env.*
+!.env.example
+.pytest_cache
+.coverage

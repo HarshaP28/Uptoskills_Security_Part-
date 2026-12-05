@@ -5,7 +5,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+# pyrefly: ignore[missing-import]
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, Uuid
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 

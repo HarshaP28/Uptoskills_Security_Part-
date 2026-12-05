@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import re
 
+from app.security.input_guard import normalize_for_security_scan
+
 _INJECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "instruction_override",
@@ -47,14 +49,17 @@ def detect_prompt_injection(text: str) -> tuple[bool, str | None]:
     if not text:
         return False, None
 
+    normalized = normalize_for_security_scan(text)
     for reason, pat in _INJECTION_RULES:
-        if pat.search(text):
+        if pat.search(normalized):
             return True, reason
 
     # Check suspicious base64-encoded injection smuggling
-    for b64 in _BASE64_TOKEN_RE.findall(text):
+    for b64 in _BASE64_TOKEN_RE.findall(normalized):
         try:
-            decoded = base64.b64decode(b64, validate=True).decode("utf-8", errors="ignore")
+            decoded = normalize_for_security_scan(
+                base64.b64decode(b64, validate=True).decode("utf-8", errors="ignore")
+            )
             for reason, pat in _INJECTION_RULES:
                 if pat.search(decoded):
                     return True, f"encoded_{reason}"

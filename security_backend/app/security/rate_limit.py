@@ -6,9 +6,16 @@ import time
 from collections import defaultdict
 from datetime import datetime, timezone
 
+# pyrefly: ignore[missing-import]
 import redis.asyncio as aioredis
+
+# pyrefly: ignore[missing-import]
 from fastapi import HTTPException, Request, status
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy import func, select
+
+# pyrefly: ignore[missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings

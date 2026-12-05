@@ -4,7 +4,10 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
+# pyrefly: ignore[missing-import]
 from pydantic import Field, model_validator
+
+# pyrefly: ignore[missing-import]
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
