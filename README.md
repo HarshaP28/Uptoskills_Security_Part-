@@ -21,7 +21,7 @@ Enforces deterministic defense-in-depth across authentication reuse, RBAC, IDOR/
 ### End-to-End Request, RAG, Upload & Voice Security Workflow
 ![UptoSkills AI Security Workflow](docs/images/uptoskills-ai-security-workflow.png)
 
-*(Vector originals are also versioned in [`docs/images/`](docs/images/uptoskills-security-architecture.svg) alongside detailed sequence diagrams in [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md).)*
+*(Detailed Mermaid sequence and component diagrams are documented in [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md).)*
 
 ---
 

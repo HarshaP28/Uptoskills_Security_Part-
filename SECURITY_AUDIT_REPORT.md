@@ -49,17 +49,17 @@ All checks executed cleanly after the final code edits:
 
 ## 4. Architecture & Workflow Visual Diagrams
 
-- [Security Architecture (PNG)](docs/images/uptoskills-security-architecture.png) / [SVG](docs/images/uptoskills-security-architecture.svg)
-- [End-to-End Security Workflow (PNG)](docs/images/uptoskills-ai-security-workflow.png) / [SVG](docs/images/uptoskills-ai-security-workflow.svg)
+- [Security Architecture (High-DPI PNG)](docs/images/uptoskills-security-architecture.png)
+- [End-to-End Security Workflow (High-DPI PNG)](docs/images/uptoskills-ai-security-workflow.png)
 
-## 4. Remaining Risks & Limitations
+## 5. Remaining Risks & Limitations
 
 1. **External Website Auth Endpoint Availability**: `UPTOSKILLS_AUTH_ME_URL` (`https://uptoskill-ai-chatbot.vercel.app/api/auth/me`) must point to the live UptoSkills backend/auth origin; in production set `AUTH_ALLOW_LOCAL_DEV_JWT=false`.
 2. **Distributed Redis & PostgreSQL in Production**: Local tests ran with SQLite and in-memory rate-limit fallback; production deployment must supply managed PostgreSQL (`asyncpg`) and Redis (`REDIS_ALLOW_MEMORY_FALLBACK=false`).
 3. **External LLM / Voice Provider Keys**: No `GEMINI_API_KEY` or `OPENAI_API_KEY` was configured during local verification, so cloud LLM responses were verified via the local grounded fallback path.
 4. **Heuristic Prompt-Injection Limits**: No system can guarantee 100% immunity against novel adversarial phrasing; deterministic guards should be paired with ongoing red-team regression updates and server-side RBAC.
 
-## 5. Deployment Instructions
+## 6. Deployment Instructions
 
 1. Configure environment variables from `.env.example` (`APP_ENV=production`, `REQUIRE_HTTPS=true`, 32+ char `GATEWAY_SIGNING_SECRET`, `FIELD_ENCRYPTION_KEY`, `DATABASE_URL`, `REDIS_URL`, `ALLOWED_ORIGINS=https://uptoskill-ai-chatbot.vercel.app`, and server-side `GEMINI_API_KEY` / `OPENAI_API_KEY`).
 2. Start behind TLS reverse proxy (Nginx/Cloudflare/Render/Railway):
