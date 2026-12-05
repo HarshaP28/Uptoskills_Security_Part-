@@ -6,7 +6,22 @@ Inspected the deployed frontend at `https://uptoskill-ai-chatbot.vercel.app/` an
 - The live Vercel frontend bundle authenticates users via `/api/auth/me` (supporting `Authorization: Bearer <token>` and `credentials: "include"` HTTP-only cookies) and calls `/api/ai/status` and `/api/ai/chat` (including `assistant: "interns_os"` vs `"public"`).
 - Because `HarshaP28/Uptoskills_Security_Part-` was initially empty and only compiled assets were hosted on Vercel, this branch implements a standalone, modular, drop-in **AI Security Gateway (`security_backend/`)** and **Client Security SDK (`security_sdk/`)** compatible with the existing website without altering unrelated UI components or adding a redundant login system.
 
-## 2. Implemented Security Measures
+## 2. P0 Security Requirements Matrix (`SR-02` – `SR-29`)
+
+| ID | P0 Requirement | Exact Gap Fixed | Implementation & Verification |
+|---|---|---|---|
+| **SR-05** | RAG Evidence Security | Frontend could pass arbitrary `evidence` into `/api/ai/chat` | Ignored client `evidence`; enforced server-side retrieval from approved `KnowledgeChunk` DB (`rag_retriever.py`, `test_vercel_gateway_compat.py`) |
+| **SR-02** | RBAC | No fine-grained matrix separating `public`, `student`/`user`, `intern`, `security_auditor`, `admin` | Added `RBAC_MATRIX` & `require_permission(...)` (`rbac.py`); `interns_os` restricted to `intern`/`admin` (`test_auth_and_isolation.py`) |
+| **SR-03** | Resource Ownership (IDOR/BOLA) | Needed explicit IDOR coverage across conversations, uploaded docs & voice | `verify_owner` enforced on `/conversations/*`, `/documents/*`, `/voice/*` (`test_auth_and_isolation.py`, `test_p0_requirements.py`) |
+| **SR-09** | Session Security | `localStorage` Bearer exposure risk; dev JWT flag unblocked in prod | Added `HttpOnly; SameSite=Lax` `uts_session` cookie (`ai_gateway.py`), blocked `AUTH_ALLOW_LOCAL_DEV_JWT=true` in prod (`config.py`), updated `security_sdk` |
+| **SR-10** | CSRF Protection | Origin-only check without double-submit token | Added signed `uts_csrf` cookie + `X-CSRF-Token` constant-time validation (`csrf_guard.py`, `test_p0_requirements.py`) |
+| **SR-12** | AI Resource Protection | Missing per-actor concurrency, duplicate spam & per-user token caps | Added `acquire_concurrency_slot`, `check_duplicate_prompt` (`429`), and `per_user_daily_token_quota` (`rate_limit.py`, `test_p0_requirements.py`) |
+| **SR-18** | Production Storage | `abuse_guard.py` used in-memory dicts; SQLite/memory fallback allowed in prod | Backed `abuse_guard.py` with Redis; `config.py` rejects SQLite & memory fallback in `production` (`test_p0_requirements.py`) |
+| **SR-27** | Third-Party AI Data | Outbound prompts sent to Gemini/OpenAI without PII/ID scrubber | Added `minimize_outbound_llm_payload` redacting emails, phones, PAN/Aadhaar, cards & tokens before LLM calls (`data_minimization.py`) |
+| **SR-28** | Knowledge Base Access | No dedicated Admin-only KB CRUD endpoint | Added `/api/ai/kb/documents` gated by `kb:read`/`kb:write`/`kb:delete` (`knowledge_base.py`); non-admins receive `403` |
+| **SR-29** | RAG Provenance | Chunks lacked SHA-256 integrity & verifiable source provenance | Added `KnowledgeDocument` & `KnowledgeChunk` with `doc_id`, `chunk_id`, `source_url`, `sha256` verified at retrieval (`rag_retriever.py`) |
+
+## 3. Implemented Security Controls Overview
 
 | Security Domain | Module | Implemented Controls |
 |---|---|---|
@@ -26,7 +41,7 @@ Inspected the deployed frontend at `https://uptoskill-ai-chatbot.vercel.app/` an
 ## 3. Verification & Scan Results
 
 All checks executed cleanly after the final code edits:
-- **Backend Pytest (`pytest -v --cov=app`)**: **31/31 passed** (`24.02s`, `80%` total coverage across `1,096` statements; `100%` on `output_safety.py`, `metrics.py`, `models.py`; `92%` on `abuse_guard.py`; `85%` on `csrf_guard.py`).
+- **Backend Pytest (`pytest -v --cov=app`)**: **34/34 passed** (`32.74s`, `79%` total coverage across `1,459` statements; `100%` on `rbac.py`, `output_safety.py`, `metrics.py`, `models.py`; `96%` on `data_minimization.py`, `voice_guard.py`).
 - **Backend Lint (`ruff check app tests`)**: **Passed** (`All checks passed!`).
 - **Backend SAST (`bandit -r app -ll`)**: **Passed** (`No issues identified`, `0` Medium, `0` High across `1,724` lines).
 - **Python Dependency CVE Scan (`pip-audit -r requirements.txt`)**: **Passed** (`No known vulnerabilities found`).

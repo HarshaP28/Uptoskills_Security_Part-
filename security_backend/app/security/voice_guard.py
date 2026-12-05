@@ -37,8 +37,8 @@ def mint_voice_session_token(
     return token, settings.voice_max_duration_seconds, settings.retain_raw_audio
 
 
-def verify_voice_ws_token(token: str, voice_session_id: UUID) -> dict:
-    payload = verify_scoped_token(token, expected_type="voice_ws")
+async def verify_voice_ws_token(token: str, voice_session_id: UUID) -> dict:
+    payload = await verify_scoped_token(token, expected_type="voice_ws")
     if payload.get("sub") != str(voice_session_id):
         raise ValueError("Voice session token mismatch")
     return payload

@@ -8,8 +8,9 @@ from app.security.auth import issue_scoped_token
 
 @pytest.mark.asyncio
 async def test_auth_reuse_and_cross_user_isolation(fastapi_app):
-    tok_user_a = issue_scoped_token(subject="user-alice", token_type="website_user", claims={"role": "student"})
-    tok_user_b = issue_scoped_token(subject="user-bob", token_type="website_user", claims={"role": "student"})
+    tok_student = issue_scoped_token(subject="student-1", token_type="website_user", claims={"role": "student"})
+    tok_user_a = issue_scoped_token(subject="intern-alice", token_type="website_user", claims={"role": "intern"})
+    tok_user_b = issue_scoped_token(subject="intern-bob", token_type="website_user", claims={"role": "intern"})
     tok_admin = issue_scoped_token(subject="admin-1", token_type="website_user", claims={"role": "admin"})
 
     transport = ASGITransport(app=fastapi_app)
@@ -21,7 +22,15 @@ async def test_auth_reuse_and_cross_user_isolation(fastapi_app):
         )
         assert unauth.status_code == 401
 
-        # Alice creates authenticated conversation
+        # SR-02 RBAC: student role cannot access interns_os (403)
+        student_denied = await client.post(
+            "/api/ai/chat",
+            headers={"Authorization": f"Bearer {tok_student}"},
+            json={"assistant": "interns_os", "messages": [{"role": "user", "content": "Interns OS tasks"}]},
+        )
+        assert student_denied.status_code == 403
+
+        # Alice (intern) creates authenticated conversation
         r_a = await client.post(
             "/api/ai/chat",
             headers={"Authorization": f"Bearer {tok_user_a}"},

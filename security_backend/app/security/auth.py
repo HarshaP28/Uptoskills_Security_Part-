@@ -86,12 +86,12 @@ def issue_scoped_token(
     return jwt.encode(payload, settings.gateway_signing_secret, algorithm="HS256")
 
 
-def verify_scoped_token(token: str, expected_type: str) -> dict[str, Any]:
+async def verify_scoped_token(token: str, expected_type: str) -> dict[str, Any]:
     settings = get_settings()
     payload = jwt.decode(token, settings.gateway_signing_secret, algorithms=["HS256"])
     if payload.get("type") != expected_type:
         raise jwt.InvalidTokenError("Unexpected token type")
-    if abuse_store.is_jti_revoked(payload.get("jti")):
+    if await abuse_store.is_jti_revoked(payload.get("jti")):
         raise jwt.InvalidTokenError("Token has been revoked")
     return payload
 
@@ -138,7 +138,7 @@ async def _verify_with_existing_website_auth(
     if settings.auth_allow_local_dev_jwt and authorization and authorization.lower().startswith("bearer "):
         raw_tok = authorization.split(" ", 1)[1].strip()
         try:
-            payload = verify_scoped_token(raw_tok, expected_type="website_user")
+            payload = await verify_scoped_token(raw_tok, expected_type="website_user")
             uid = str(payload["sub"])
             return CallerIdentity(
                 user_id=uid,
@@ -163,16 +163,17 @@ async def resolve_caller_identity(
     if authed:
         return authed
 
-    if x_session_token:
+    session_tok = x_session_token or request.cookies.get("uts_session")
+    if session_tok:
         try:
-            payload = verify_scoped_token(x_session_token, expected_type="public_session")
+            payload = await verify_scoped_token(session_tok, expected_type="public_session")
             sid = str(payload["sub"])
             return CallerIdentity(
                 user_id=f"anon:{sid}",
-                auth_mode="anonymous_session",
+                auth_mode="http_only_cookie" if (not x_sess_present(x_session_token) and request.cookies.get("uts_session")) else "anonymous_session",
                 role="public",
                 is_authenticated=False,
-                session_hash=hash_value(x_session_token),
+                session_hash=hash_value(session_tok),
             )
         except jwt.PyJWTError as exc:
             AUTH_FAILURES_TOTAL.labels(reason="invalid_session_token").inc()
@@ -184,8 +185,12 @@ async def resolve_caller_identity(
     AUTH_FAILURES_TOTAL.labels(reason="missing_credentials").inc()
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authentication or valid X-Session-Token required",
+        detail="Authentication or valid session required",
     )
+
+
+def x_sess_present(val: str | None) -> bool:
+    return bool(val and val.strip())
 
 
 async def require_authenticated_user(

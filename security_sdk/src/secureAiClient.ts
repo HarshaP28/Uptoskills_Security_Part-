@@ -1,12 +1,14 @@
 /**
  * Drop-in client security wrapper for https://uptoskill-ai-chatbot.vercel.app/
  * - Never embeds AI provider API keys
- * - Reuses existing website auth (Bearer token or HTTP-only cookie via credentials: "include")
+ * - Prefers HttpOnly cookies (credentials: "include") + X-CSRF-Token over localStorage Bearer tokens (SR-09, SR-10)
+ * - Does not send authoritative RAG evidence from browser (SR-05)
  * - Sanitizes inputs & validates citation URLs strictly to HTTPS allowlisted domains
  */
 export interface SecureAIClientConfig {
   gatewayBaseUrl: string;
   getAuthToken?: () => string | null;
+  getCsrfToken?: () => string | null;
   allowedCitationHosts?: string[];
 }
 
@@ -47,6 +49,12 @@ export function hasSuspiciousClientPayload(text: string): boolean {
   return CLIENT_INJECTION_PATTERNS.some((re) => re.test(text));
 }
 
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 export class SecureUptoSkillsAIClient {
   constructor(private readonly cfg: SecureAIClientConfig) {}
 
@@ -78,6 +86,10 @@ export class SecureUptoSkillsAIClient {
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
+    const csrf = this.cfg.getCsrfToken?.() || readCookie("uts_csrf");
+    if (csrf) {
+      headers["X-CSRF-Token"] = csrf;
+    }
 
     const resp = await fetch(`${this.cfg.gatewayBaseUrl}/api/ai/chat`, {
       method: "POST",
@@ -88,7 +100,6 @@ export class SecureUptoSkillsAIClient {
         assistant: params.assistant,
         conversation_id: params.conversationId,
         messages: sanitizedMessages,
-        evidence: (params.evidence || []).slice(0, 6),
       }),
     });
 

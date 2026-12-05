@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import ai_gateway, conversations, documents, security_ops, voice
+from app.api import ai_gateway, conversations, documents, knowledge_base, security_ops, voice
 from app.core.config import get_settings
 from app.core.logging import configure_logging, correlation_id_ctx
 from app.db.session import init_db
@@ -89,6 +89,7 @@ def create_app() -> FastAPI:
     app.include_router(ai_gateway.router)
     app.include_router(conversations.router)
     app.include_router(documents.router)
+    app.include_router(knowledge_base.router)
     app.include_router(voice.router)
     app.include_router(security_ops.router)
     return app

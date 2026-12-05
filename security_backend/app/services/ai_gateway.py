@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.core.config import get_settings
+from app.security.data_minimization import minimize_outbound_llm_payload
 from app.security.output_safety import filter_ai_response
 from app.security.prompt_defense import wrap_untrusted_evidence
 
@@ -56,8 +57,13 @@ async def generate_secure_ai_reply(
 ) -> GatewayResponse:
     t0 = time.perf_counter()
     settings = get_settings()
-    user_query = messages[-1]["content"]
-    evidence_block = wrap_untrusted_evidence(evidence) if evidence else ""
+    raw_user_query = messages[-1]["content"]
+    # SR-27: Minimize & scrub PII/secrets before any third-party LLM call
+    user_query, minimized_evidence, _ = minimize_outbound_llm_payload(
+        user_query=raw_user_query,
+        evidence_texts=evidence,
+    )
+    evidence_block = wrap_untrusted_evidence(minimized_evidence) if minimized_evidence else ""
 
     system_prompt = (
         "You are the UptoSkills AI Assistant. Follow strict security rules:\n"

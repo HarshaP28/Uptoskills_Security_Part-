@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import SecurityEvent
 from app.db.session import db_healthy, get_db
 from app.security.abuse_guard import abuse_store
-from app.security.auth import CallerIdentity, require_admin_role, verify_scoped_token
+from app.security.auth import CallerIdentity, verify_scoped_token
+from app.security.rbac import require_permission
 
 router = APIRouter(prefix="/api/ai", tags=["security-ops"])
 
@@ -25,7 +26,7 @@ async def health_check() -> dict[str, str]:
     return {"status": "ok" if ok else "degraded", "database": "ok" if ok else "down"}
 
 
-@router.get("/metrics", dependencies=[Depends(require_admin_role)])
+@router.get("/metrics", dependencies=[Depends(require_permission("security:read"))])
 async def metrics() -> Response:
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
@@ -44,8 +45,8 @@ async def revoke_current_token(
         raw = x_session_token
     if raw:
         try:
-            payload = verify_scoped_token(raw, expected_type=expected_type)
-            abuse_store.revoke_jti(str(payload.get("jti", "")))
+            payload = await verify_scoped_token(raw, expected_type=expected_type)
+            await abuse_store.revoke_jti(str(payload.get("jti", "")))
         except Exception:  # noqa: BLE001
             pass
     return {"status": "revoked"}
@@ -53,7 +54,7 @@ async def revoke_current_token(
 
 @router.get("/security/events")
 async def list_security_events(
-    _admin: CallerIdentity = Depends(require_admin_role),
+    _admin: CallerIdentity = Depends(require_permission("security:read")),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     rows = (

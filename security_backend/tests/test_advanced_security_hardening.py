@@ -54,7 +54,7 @@ async def test_csrf_cookie_origin_enforcement_token_revocation_and_quarantine(fa
         assert blocked_after.status_code == 401
 
         # 3. 5-strike Abuse Quarantine blocks 6th request with 429 Retry-After
-        tok = issue_scoped_token(subject="abuser-1", token_type="website_user", claims={"role": "student"})
+        tok = issue_scoped_token(subject="abuser-1", token_type="website_user", claims={"role": "intern"})
         for _ in range(5):
             r_strike = await client.post(
                 "/api/ai/chat",

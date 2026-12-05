@@ -53,8 +53,11 @@ class Settings(BaseSettings):
     rate_limit_chat_per_minute: int = 25
     rate_limit_upload_per_minute: int = 10
     rate_limit_voice_per_minute: int = 10
+    max_concurrent_ai_requests_per_actor: int = 3
+    duplicate_prompt_window_seconds: int = 10
+    per_user_daily_token_quota: int = 25_000
     max_message_chars: int = 2000
-    max_history_turns: int = 10
+    max_history_turns: int = 6
     max_upload_bytes: int = 10 * 1024 * 1024
     daily_token_budget: int = 250_000
     voice_max_duration_seconds: int = 900
@@ -72,6 +75,12 @@ class Settings(BaseSettings):
                 raise ValueError("GATEWAY_SIGNING_SECRET must be changed from dev default in production")
             if not self.require_https:
                 raise ValueError("REQUIRE_HTTPS must be true in production")
+            if self.auth_allow_local_dev_jwt:
+                raise ValueError("AUTH_ALLOW_LOCAL_DEV_JWT must be false in production (SR-09)")
+            if self.redis_allow_memory_fallback:
+                raise ValueError("REDIS_ALLOW_MEMORY_FALLBACK must be false in production (SR-18)")
+            if self.database_url.strip().lower().startswith("sqlite"):
+                raise ValueError("SQLite is forbidden in production; use PostgreSQL (SR-18)")
             for origin in self.cors_origins_list:
                 if not origin.startswith("https://"):
                     raise ValueError(f"Insecure non-HTTPS CORS origin in production: {origin}")

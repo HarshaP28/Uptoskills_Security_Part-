@@ -21,11 +21,12 @@ from app.core.config import get_settings
 from app.core.metrics import SECURITY_BLOCKS_TOTAL
 from app.db.models import Conversation, Message, SecurityEvent
 from app.db.session import get_db, get_session_factory
-from app.security.auth import CallerIdentity, hash_value, resolve_caller_identity, verify_owner
+from app.security.auth import CallerIdentity, hash_value, verify_owner
 from app.security.csrf_guard import enforce_csrf_for_cookie_auth
 from app.security.input_guard import detect_sqli_or_xss, sanitize_user_text
 from app.security.prompt_defense import detect_prompt_injection
 from app.security.rate_limit import check_daily_token_budget, enforce_rate_limit
+from app.security.rbac import require_permission
 from app.security.voice_guard import (
     mint_voice_session_token,
     validate_pcm16_frame,
@@ -51,7 +52,7 @@ class VoiceTurnIn(BaseModel):
 async def create_voice_token(
     body: VoiceTokenIn,
     request: Request,
-    caller: CallerIdentity = Depends(resolve_caller_identity),
+    caller: CallerIdentity = Depends(require_permission("voice:use")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     enforce_csrf_for_cookie_auth(request)
@@ -91,7 +92,7 @@ async def create_voice_token(
 async def secure_voice_turn(
     body: VoiceTurnIn,
     request: Request,
-    caller: CallerIdentity = Depends(resolve_caller_identity),
+    caller: CallerIdentity = Depends(require_permission("voice:use")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     enforce_csrf_for_cookie_auth(request)
@@ -148,7 +149,7 @@ async def voice_ws(
     token: str = Query(...),
 ) -> None:
     try:
-        payload = verify_voice_ws_token(token, voice_session_id)
+        payload = await verify_voice_ws_token(token, voice_session_id)
     except (jwt.PyJWTError, ValueError):
         await websocket.close(code=4401)
         return

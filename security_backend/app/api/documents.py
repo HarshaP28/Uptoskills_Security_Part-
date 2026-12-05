@@ -1,18 +1,20 @@
-"""Secured document upload endpoint with magic-byte, MIME, size, and injection scanning."""
+"""Secured document upload & owner-isolated document access endpoints (SR-02, SR-03)."""
 from __future__ import annotations
 
-# pyrefly: ignore[missing-import]
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from datetime import datetime, timezone
+from uuid import UUID
 
-# pyrefly: ignore[missing-import]
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.metrics import SECURITY_BLOCKS_TOTAL
 from app.db.models import SecurityEvent, UploadedDocument
 from app.db.session import get_db
-from app.security.auth import CallerIdentity, hash_value, require_authenticated_user
+from app.security.auth import CallerIdentity, hash_value, verify_owner
 from app.security.csrf_guard import enforce_csrf_for_cookie_auth
 from app.security.rate_limit import enforce_rate_limit
+from app.security.rbac import require_permission
 from app.security.upload_guard import validate_and_extract_upload
 
 router = APIRouter(prefix="/api/ai/documents", tags=["documents"])
@@ -26,7 +28,7 @@ router = APIRouter(prefix="/api/ai/documents", tags=["documents"])
 async def upload_study_document(
     request: Request,
     file: UploadFile = File(...),
-    caller: CallerIdentity = Depends(require_authenticated_user),
+    caller: CallerIdentity = Depends(require_permission("documents:upload_own")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     enforce_csrf_for_cookie_auth(request)
@@ -69,3 +71,55 @@ async def upload_study_document(
         "sha256": doc.sha256_digest,
         "byte_size": doc.byte_size,
     }
+
+
+@router.get("")
+async def list_my_documents(
+    caller: CallerIdentity = Depends(require_permission("documents:upload_own")),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    rows = (
+        await db.execute(
+            select(UploadedDocument)
+            .where(UploadedDocument.owner_user_id == caller.user_id, UploadedDocument.deleted_at.is_(None))
+            .order_by(UploadedDocument.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        {"document_id": str(r.id), "filename": r.filename, "sha256": r.sha256_digest, "byte_size": r.byte_size}
+        for r in rows
+    ]
+
+
+@router.get("/{doc_id}")
+async def get_my_document(
+    doc_id: UUID,
+    caller: CallerIdentity = Depends(require_permission("documents:upload_own")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    doc = await db.get(UploadedDocument, doc_id)
+    if not doc or doc.deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    verify_owner(doc.owner_user_id, caller)
+    return {
+        "document_id": str(doc.id),
+        "filename": doc.filename,
+        "sha256": doc.sha256_digest,
+        "byte_size": doc.byte_size,
+    }
+
+
+@router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_my_document(
+    doc_id: UUID,
+    request: Request,
+    caller: CallerIdentity = Depends(require_permission("documents:upload_own")),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    enforce_csrf_for_cookie_auth(request)
+    doc = await db.get(UploadedDocument, doc_id)
+    if not doc or doc.deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    verify_owner(doc.owner_user_id, caller)
+    doc.deleted_at = datetime.now(timezone.utc)
+    await db.commit()
