@@ -1,0 +1,19 @@
+[project]
+name = "uptoskills-ai-security-gateway"
+version = "1.0.0"
+description = "Production-grade AI Security Gateway for UptoSkills Chatbot & Voice Assistant"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]

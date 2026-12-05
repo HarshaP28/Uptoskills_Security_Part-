@@ -1,0 +1,88 @@
+"""Validated configuration with production secret & HTTPS enforcement."""
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_env: Literal["development", "staging", "production", "test"] = "development"
+    app_name: str = "UptoSkills AI Security Gateway"
+    app_version: str = "1.0.0"
+
+    require_https: bool = False
+    allowed_origins: str = (
+        "https://uptoskill-ai-chatbot.vercel.app,https://uptoskills.com,"
+        "http://localhost:5173,http://127.0.0.1:5173"
+    )
+
+    uptoskills_auth_me_url: str = "https://uptoskill-ai-chatbot.vercel.app/api/auth/me"
+    auth_verify_timeout_seconds: float = 5.0
+    auth_allow_local_dev_jwt: bool = True
+
+    gateway_signing_secret: str = Field(
+        default="dev-only-change-me-32-bytes-minimum-secret-key",
+        min_length=32,
+        repr=False,
+    )
+    field_encryption_key: str = Field(default="", repr=False)
+
+    database_url: str = "sqlite+aiosqlite:///./uptoskills_security.db"
+    redis_url: str = "redis://localhost:6379/0"
+    redis_allow_memory_fallback: bool = True
+
+    llm_primary_provider: Literal["gemini", "openai", "local"] = "gemini"
+    gemini_api_key: str = Field(default="", repr=False)
+    gemini_model: str = "gemini-2.5-flash"
+    openai_api_key: str = Field(default="", repr=False)
+    openai_model: str = "gpt-4o-mini"
+
+    rate_limit_chat_per_minute: int = 25
+    rate_limit_upload_per_minute: int = 10
+    rate_limit_voice_per_minute: int = 10
+    max_message_chars: int = 2000
+    max_history_turns: int = 10
+    max_upload_bytes: int = 10 * 1024 * 1024
+    daily_token_budget: int = 250_000
+    voice_max_duration_seconds: int = 900
+    voice_silence_timeout_seconds: int = 45
+    retain_raw_audio: bool = False
+
+    allowed_external_domains: str = (
+        "uptoskill-ai-chatbot.vercel.app,uptoskills.com,gateway.uptoskills.com"
+    )
+
+    @model_validator(mode="after")
+    def _enforce_production_security(self) -> "Settings":
+        if self.app_env == "production":
+            if "dev-only-change-me" in self.gateway_signing_secret:
+                raise ValueError("GATEWAY_SIGNING_SECRET must be changed from dev default in production")
+            if not self.require_https:
+                raise ValueError("REQUIRE_HTTPS must be true in production")
+            for origin in self.cors_origins_list:
+                if not origin.startswith("https://"):
+                    raise ValueError(f"Insecure non-HTTPS CORS origin in production: {origin}")
+        return self
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+    @property
+    def allowlisted_domains_set(self) -> set[str]:
+        return {d.strip().lower() for d in self.allowed_external_domains.split(",") if d.strip()}
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

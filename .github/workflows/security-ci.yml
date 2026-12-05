@@ -1,0 +1,45 @@
+name: UptoSkills Chatbot Security CI
+
+on:
+  push:
+    branches: [feature/chatbot-security, main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-security-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: security_backend
+        run: pip install -r requirements.txt
+      - name: Ruff lint
+        working-directory: security_backend
+        run: ruff check app tests
+      - name: Bandit SAST scan
+        working-directory: security_backend
+        run: bandit -r app -ll
+      - name: Pytest security & regression suite
+        working-directory: security_backend
+        env:
+          APP_ENV: test
+          REDIS_ALLOW_MEMORY_FALLBACK: "true"
+        run: pytest -v --cov=app
+      - name: Dependency CVE audit (pip-audit)
+        working-directory: security_backend
+        run: pip-audit -r requirements.txt
+
+  sdk-security-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install, test, and audit SDK
+        working-directory: security_sdk
+        run: npm install && npm test && npm run build && npm audit --audit-level=high
