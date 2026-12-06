@@ -12,8 +12,8 @@ from collections import defaultdict
 import redis.asyncio as aioredis
 from fastapi import HTTPException, status
 
-from app.core.config import get_settings
 from app.core.metrics import SECURITY_BLOCKS_TOTAL
+from app.core.redis_client import ManagedRedisConnector
 
 logger = logging.getLogger(__name__)
 
@@ -24,33 +24,16 @@ _MAX_STRIKES = 5
 
 class AbuseAndRevocationStore:
     def __init__(self) -> None:
-        self._redis: aioredis.Redis | None = None
-        self._use_memory = False
+        self._connector = ManagedRedisConnector("abuse_guard")
         self._strikes: dict[str, list[float]] = defaultdict(list)
         self._quarantined_until: dict[str, float] = {}
         self._revoked_jtis: dict[str, float] = {}
 
     async def _get_redis(self) -> aioredis.Redis | None:
-        settings = get_settings()
-        if self._use_memory:
-            return None
-        try:
-            if self._redis is None:
-                self._redis = aioredis.from_url(
-                    settings.redis_url,
-                    encoding="utf-8",
-                    decode_responses=True,
-                    socket_connect_timeout=0.6,
-                    socket_timeout=0.6,
-                )
-            await self._redis.ping()
-            return self._redis
-        except Exception as exc:  # noqa: BLE001
-            if not settings.redis_allow_memory_fallback:
-                raise
-            logger.warning("Redis unavailable (%s); using dev memory fallback for abuse store", exc)
-            self._use_memory = True
-            return None
+        return await self._connector.get_client()
+
+    async def aclose(self) -> None:
+        await self._connector.aclose()
 
     async def record_strike(self, actor_key: str) -> bool:
         r = await self._get_redis()
@@ -121,6 +104,7 @@ class AbuseAndRevocationStore:
         return True
 
     def reset_for_tests(self) -> None:
+        self._connector.reset_for_tests()
         self._strikes.clear()
         self._quarantined_until.clear()
         self._revoked_jtis.clear()

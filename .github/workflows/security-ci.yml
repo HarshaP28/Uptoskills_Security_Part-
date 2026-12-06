@@ -5,6 +5,10 @@ on:
     branches: [feature/chatbot-security, main]
   pull_request:
     branches: [main]
+  schedule:
+    # Nightly continuous prompt-injection & red-team regression evaluation (02:00 UTC)
+    - cron: "0 2 * * *"
+  workflow_dispatch:
 
 jobs:
   backend-security-and-tests:
@@ -19,7 +23,7 @@ jobs:
         run: pip install -r requirements.txt
       - name: Ruff lint
         working-directory: security_backend
-        run: ruff check app tests
+        run: ruff check app tests scripts
       - name: Bandit SAST scan
         working-directory: security_backend
         run: bandit -r app -ll
@@ -32,6 +36,31 @@ jobs:
       - name: Dependency CVE audit (pip-audit)
         working-directory: security_backend
         run: pip-audit -r requirements.txt
+
+  continuous-prompt-injection-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: security_backend
+        run: pip install -r requirements.txt
+      - name: Run prompt-injection corpus test suite
+        working-directory: security_backend
+        env:
+          APP_ENV: test
+          REDIS_ALLOW_MEMORY_FALLBACK: "true"
+        run: pytest tests/test_continuous_prompt_injection.py -v
+      - name: Evaluate adversarial recall & false-positive scorecard
+        working-directory: security_backend
+        run: python scripts/run_prompt_injection_eval.py --fail-below 1.0 --max-fpr 0.0 --json-out prompt_injection_report.json
+      - name: Upload prompt-injection scorecard
+        uses: actions/upload-artifact@v4
+        with:
+          name: prompt-injection-scorecard
+          path: security_backend/prompt_injection_report.json
 
   sdk-security-tests:
     runs-on: ubuntu-latest

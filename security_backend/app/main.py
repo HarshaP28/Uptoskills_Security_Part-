@@ -12,7 +12,10 @@ from fastapi.responses import JSONResponse
 from app.api import ai_gateway, conversations, documents, knowledge_base, security_ops, voice
 from app.core.config import get_settings
 from app.core.logging import configure_logging, correlation_id_ctx
-from app.db.session import init_db
+from app.db.session import close_db, init_db
+from app.security.abuse_guard import abuse_store
+from app.security.auth import auth_cache
+from app.security.rate_limit import rate_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +26,10 @@ async def lifespan(_app: FastAPI):
     await init_db()
     logger.info("UptoSkills AI Security Gateway started (env=%s)", get_settings().app_env)
     yield
+    await auth_cache.aclose()
+    await rate_limiter.aclose()
+    await abuse_store.aclose()
+    await close_db()
     logger.info("UptoSkills AI Security Gateway stopped")
 
 
@@ -41,7 +48,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origins_list,
         allow_credentials=True,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Session-Token", "X-Request-ID"],
+        allow_headers=["Authorization", "Content-Type", "X-Session-Token", "X-CSRF-Token", "X-Request-ID"],
     )
 
     @app.middleware("http")

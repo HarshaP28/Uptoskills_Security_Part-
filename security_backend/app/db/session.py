@@ -1,6 +1,7 @@
 """Async SQLAlchemy engine & session lifecycle (strict ORM, no raw string SQL)."""
 from __future__ import annotations
 
+import ssl as std_ssl
 from collections.abc import AsyncIterator
 
 # pyrefly: ignore[missing-import]
@@ -16,6 +17,22 @@ _engine: AsyncEngine | None = None
 _factory: async_sessionmaker[AsyncSession] | None = None
 
 
+def _build_postgres_connect_args(settings) -> dict:
+    connect_args: dict = {"command_timeout": settings.postgres_command_timeout_seconds}
+    mode = settings.postgres_ssl_mode
+    if mode == "require":
+        ctx = std_ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = std_ssl.CERT_NONE
+        connect_args["ssl"] = ctx
+    elif mode in {"verify-ca", "verify-full"}:
+        ctx = std_ssl.create_default_context()
+        ctx.check_hostname = mode == "verify-full"
+        ctx.verify_mode = std_ssl.CERT_REQUIRED
+        connect_args["ssl"] = ctx
+    return connect_args
+
+
 def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
@@ -23,9 +40,12 @@ def get_engine() -> AsyncEngine:
         is_sqlite = settings.database_url.startswith("sqlite")
         kwargs: dict = {"echo": False, "future": True}
         if not is_sqlite:
-            kwargs["pool_size"] = 20
-            kwargs["max_overflow"] = 10
+            kwargs["pool_size"] = settings.postgres_pool_size
+            kwargs["max_overflow"] = settings.postgres_max_overflow
+            kwargs["pool_recycle"] = settings.postgres_pool_recycle_seconds
             kwargs["pool_pre_ping"] = True
+            if "asyncpg" in settings.database_url:
+                kwargs["connect_args"] = _build_postgres_connect_args(settings)
         _engine = create_async_engine(settings.database_url, **kwargs)
     return _engine
 
@@ -39,6 +59,14 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 
 def reset_engine() -> None:
     global _engine, _factory
+    _engine = None
+    _factory = None
+
+
+async def close_db() -> None:
+    global _engine, _factory
+    if _engine is not None:
+        await _engine.dispose()
     _engine = None
     _factory = None
 

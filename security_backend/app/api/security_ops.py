@@ -15,15 +15,24 @@ from app.db.models import SecurityEvent
 from app.db.session import db_healthy, get_db
 from app.security.abuse_guard import abuse_store
 from app.security.auth import CallerIdentity, verify_scoped_token
+from app.security.rate_limit import rate_limiter
 from app.security.rbac import require_permission
 
 router = APIRouter(prefix="/api/ai", tags=["security-ops"])
 
 
 @router.get("/health")
-async def health_check() -> dict[str, str]:
-    ok = await db_healthy()
-    return {"status": "ok" if ok else "degraded", "database": "ok" if ok else "down"}
+async def health_check(response: Response) -> dict[str, str]:
+    db_ok = await db_healthy()
+    redis_state = await rate_limiter.health_status()
+    overall_ok = db_ok and redis_state in {"ok", "memory"}
+    if not overall_ok:
+        response.status_code = 503
+    return {
+        "status": "ok" if overall_ok else "degraded",
+        "database": "ok" if db_ok else "down",
+        "redis": redis_state,
+    }
 
 
 @router.get("/metrics", dependencies=[Depends(require_permission("security:read"))])

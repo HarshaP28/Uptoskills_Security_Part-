@@ -1,6 +1,7 @@
 """
 Authentication & Authorization Reuse Module.
 - Reuses the existing UptoSkills website authentication (/api/auth/me with Bearer JWT or cookie)
+- Caches verified /api/auth/me identities briefly in Redis while honoring immediate JTI revocation
 - Never introduces an unnecessary separate login UI
 - Enforces strict cross-user conversation ownership & field-level encryption for PII
 """
@@ -9,7 +10,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import secrets
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -26,16 +29,129 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.core.config import get_settings
 from app.core.metrics import AUTH_FAILURES_TOTAL
+from app.core.redis_client import ManagedRedisConnector
 from app.security.abuse_guard import abuse_store
 
 
 @dataclass
 class CallerIdentity:
     user_id: str
-    auth_mode: str  # website_bearer|website_cookie|local_dev_jwt|anonymous_session
-    role: str       # student|intern|admin|hr|faculty|public
+    auth_mode: str  # website_bearer|website_cookie|website_shared_jwt|local_dev_jwt|anonymous_session
+    role: str       # public|user|student|intern|security_auditor|admin
     is_authenticated: bool
     session_hash: str
+
+
+class AuthCacheStore:
+    """Short-TTL Redis/memory cache for upstream /api/auth/me identity lookups."""
+
+    def __init__(self) -> None:
+        self._connector = ManagedRedisConnector("auth_cache")
+        self._mem_cache: dict[str, tuple[float, dict[str, str]]] = {}
+
+    async def get(self, cred_hash: str) -> dict[str, str] | None:
+        r = await self._connector.get_client()
+        if r is not None:
+            raw = await r.get(f"sec:authme:{cred_hash}")
+            if raw:
+                try:
+                    data = json.loads(raw)
+                    if isinstance(data, dict) and data.get("user_id") and data.get("role"):
+                        return {
+                            "user_id": str(data["user_id"]),
+                            "role": str(data["role"]),
+                            "auth_mode": str(data.get("auth_mode", "website_bearer")),
+                        }
+                except ValueError:
+                    return None
+            return None
+
+        entry = self._mem_cache.get(cred_hash)
+        if not entry:
+            return None
+        exp, payload = entry
+        if time.monotonic() >= exp:
+            self._mem_cache.pop(cred_hash, None)
+            return None
+        return payload
+
+    async def set(self, cred_hash: str, payload: dict[str, str], ttl_seconds: int) -> None:
+        if ttl_seconds <= 0:
+            return
+        r = await self._connector.get_client()
+        if r is not None:
+            await r.set(f"sec:authme:{cred_hash}", json.dumps(payload), ex=ttl_seconds)
+            return
+        self._mem_cache[cred_hash] = (time.monotonic() + ttl_seconds, payload)
+
+    async def aclose(self) -> None:
+        await self._connector.aclose()
+
+    def reset_for_tests(self) -> None:
+        self._connector.reset_for_tests()
+        self._mem_cache.clear()
+
+
+auth_cache = AuthCacheStore()
+
+_ROLE_MAP: dict[str, str] = {
+    "admin": "admin",
+    "administrator": "admin",
+    "superadmin": "admin",
+    "super_admin": "admin",
+    "security_auditor": "security_auditor",
+    "auditor": "security_auditor",
+    "secops": "security_auditor",
+    "intern": "intern",
+    "trainee": "intern",
+    "student": "student",
+    "user": "user",
+    "learner": "user",
+    "member": "user",
+}
+
+
+def normalize_role(raw_role: Any) -> str:
+    if isinstance(raw_role, list) and raw_role:
+        raw_role = raw_role[0]
+    key = str(raw_role or "").strip().lower()
+    return _ROLE_MAP.get(key, "user")
+
+
+def extract_user_payload(data: Any) -> tuple[str, str] | None:
+    """Extract (user_id, normalized_role) from common UptoSkills /api/auth/me JSON formats."""
+    if not isinstance(data, dict):
+        return None
+    candidates: list[dict] = []
+    if isinstance(data.get("data"), dict):
+        inner = data["data"]
+        if isinstance(inner.get("user"), dict):
+            candidates.append(inner["user"])
+        candidates.append(inner)
+    if isinstance(data.get("user"), dict):
+        candidates.append(data["user"])
+    candidates.append(data)
+
+    for obj in candidates:
+        uid = str(obj.get("id") or obj.get("userId") or obj.get("user_id") or obj.get("_id") or obj.get("sub") or "").strip()
+        if uid:
+            raw_role = obj.get("role") or obj.get("userRole") or obj.get("roles") or "student"
+            return uid, normalize_role(raw_role)
+    return None
+
+
+def _read_unverified_jwt_jti(authorization: str | None) -> str | None:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    raw_tok = authorization.split(" ", 1)[1].strip()
+    if raw_tok.count(".") != 2:
+        return None
+    try:
+        unverified = jwt.decode(raw_tok, options={"verify_signature": False, "verify_exp": False})
+        jti = unverified.get("jti")
+        return str(jti) if jti else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def hash_value(raw: str) -> str:
@@ -102,11 +218,50 @@ async def _verify_with_existing_website_auth(
 ) -> CallerIdentity | None:
     """
     Validates caller credentials against the existing website `/api/auth/me` endpoint
-    (used by https://uptoskill-ai-chatbot.vercel.app/) without duplicating login flows.
+    (used by https://uptoskill-ai-chatbot.vercel.app/) or optional shared HS256 JWT secret
+    without duplicating login flows.
     """
     settings = get_settings()
     if not authorization and not cookie_header:
         return None
+
+    # Honor JTI revocation immediately even for cached/website Bearer tokens
+    bearer_jti = _read_unverified_jwt_jti(authorization)
+    if bearer_jti and await abuse_store.is_jti_revoked(bearer_jti):
+        return None
+
+    # Optional fast-path: shared JWT secret issued directly by UptoSkills backend
+    if settings.uptoskills_shared_jwt_secret and authorization and authorization.lower().startswith("bearer "):
+        raw_tok = authorization.split(" ", 1)[1].strip()
+        try:
+            payload = jwt.decode(raw_tok, settings.uptoskills_shared_jwt_secret, algorithms=["HS256"])
+            if await abuse_store.is_jti_revoked(payload.get("jti")):
+                return None
+            extracted = extract_user_payload(payload)
+            if extracted:
+                uid, role = extracted
+                return CallerIdentity(
+                    user_id=uid,
+                    auth_mode="website_shared_jwt",
+                    role=role,
+                    is_authenticated=True,
+                    session_hash=hash_value(raw_tok),
+                )
+        except jwt.PyJWTError:
+            pass
+
+    raw_cred = authorization or cookie_header or ""
+    cred_hash = hash_value(raw_cred)
+    if settings.auth_cache_ttl_seconds > 0 and raw_cred:
+        cached = await auth_cache.get(cred_hash)
+        if cached:
+            return CallerIdentity(
+                user_id=cached["user_id"],
+                auth_mode=cached["auth_mode"],
+                role=cached["role"],
+                is_authenticated=True,
+                session_hash=cred_hash,
+            )
 
     headers: dict[str, str] = {"Accept": "application/json"}
     if authorization:
@@ -118,18 +273,22 @@ async def _verify_with_existing_website_auth(
         async with httpx.AsyncClient(timeout=settings.auth_verify_timeout_seconds) as client:
             resp = await client.get(settings.uptoskills_auth_me_url, headers=headers)
             if resp.status_code == 200:
-                data = resp.json()
-                user_obj = data.get("user") if isinstance(data.get("user"), dict) else data
-                uid = str(user_obj.get("id") or user_obj.get("userId") or user_obj.get("_id") or "")
-                if uid:
-                    role = str(user_obj.get("role") or "student").lower()
-                    raw_cred = authorization or cookie_header or uid
+                extracted = extract_user_payload(resp.json())
+                if extracted:
+                    uid, role = extracted
+                    mode = "website_bearer" if authorization else "website_cookie"
+                    if settings.auth_cache_ttl_seconds > 0 and raw_cred:
+                        await auth_cache.set(
+                            cred_hash,
+                            {"user_id": uid, "role": role, "auth_mode": mode},
+                            ttl_seconds=settings.auth_cache_ttl_seconds,
+                        )
                     return CallerIdentity(
                         user_id=uid,
-                        auth_mode="website_bearer" if authorization else "website_cookie",
+                        auth_mode=mode,
                         role=role,
                         is_authenticated=True,
-                        session_hash=hash_value(raw_cred),
+                        session_hash=cred_hash,
                     )
     except Exception:  # noqa: BLE001
         pass
@@ -143,7 +302,7 @@ async def _verify_with_existing_website_auth(
             return CallerIdentity(
                 user_id=uid,
                 auth_mode="local_dev_jwt",
-                role=str(payload.get("role", "student")).lower(),
+                role=normalize_role(payload.get("role", "student")),
                 is_authenticated=True,
                 session_hash=hash_value(raw_tok),
             )

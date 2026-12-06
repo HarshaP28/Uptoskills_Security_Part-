@@ -20,6 +20,7 @@ from app.db.session import get_db
 from app.security.abuse_guard import abuse_store
 from app.security.auth import (
     CallerIdentity,
+    _verify_with_existing_website_auth,
     hash_value,
     issue_scoped_token,
     resolve_caller_identity,
@@ -59,8 +60,31 @@ async def ai_status() -> dict[str, Any]:
 
 
 @router.post("/session", dependencies=[Depends(enforce_rate_limit("chat", limit_override=60))])
-async def create_public_session(response: Response) -> dict[str, str]:
+async def create_public_session(
+    request: Request,
+    response: Response,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
     settings = get_settings()
+    authed = await _verify_with_existing_website_auth(authorization, request.headers.get("cookie"))
+    if authed:
+        csrf_tok = mint_csrf_token(authed.user_id)
+        response.set_cookie(
+            key="uts_csrf",
+            value=csrf_tok,
+            httponly=False,
+            secure=settings.require_https,
+            samesite="lax",
+            max_age=7200,
+        )
+        return {
+            "authenticated": True,
+            "user_id": authed.user_id,
+            "role": authed.role,
+            "auth_mode": authed.auth_mode,
+            "csrf_token": csrf_tok,
+        }
+
     sid = uuid.uuid4().hex
     tok = issue_scoped_token(subject=sid, token_type="public_session", expires_minutes=120)
     csrf_tok = mint_csrf_token(sid)
@@ -82,7 +106,7 @@ async def create_public_session(response: Response) -> dict[str, str]:
         samesite="lax",
         max_age=7200,
     )
-    return {"session_token": tok, "session_id": sid, "csrf_token": csrf_tok}
+    return {"authenticated": False, "session_token": tok, "session_id": sid, "csrf_token": csrf_tok}
 
 
 @router.post("/chat", dependencies=[Depends(enforce_rate_limit("chat"))])

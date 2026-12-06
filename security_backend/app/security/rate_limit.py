@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.metrics import RATE_LIMIT_HITS_TOTAL
+from app.core.redis_client import ManagedRedisConnector
 from app.db.models import UsageLedger
 from app.security.auth import hash_value
 
@@ -28,33 +29,19 @@ logger = logging.getLogger(__name__)
 
 class RateLimiterStore:
     def __init__(self) -> None:
-        self._redis: aioredis.Redis | None = None
-        self._use_memory = False
+        self._connector = ManagedRedisConnector("rate_limiter")
         self._mem_buckets: dict[str, list[float]] = defaultdict(list)
         self._mem_duplicates: dict[str, float] = {}
         self._mem_inflight: dict[str, int] = defaultdict(int)
 
     async def _get_redis(self) -> aioredis.Redis | None:
-        settings = get_settings()
-        if self._use_memory:
-            return None
-        try:
-            if self._redis is None:
-                self._redis = aioredis.from_url(
-                    settings.redis_url,
-                    encoding="utf-8",
-                    decode_responses=True,
-                    socket_connect_timeout=0.6,
-                    socket_timeout=0.6,
-                )
-            await self._redis.ping()
-            return self._redis
-        except Exception as exc:  # noqa: BLE001
-            if not settings.redis_allow_memory_fallback:
-                raise
-            logger.warning("Redis rate limiter unavailable (%s); using dev memory store", exc)
-            self._use_memory = True
-            return None
+        return await self._connector.get_client()
+
+    async def health_status(self) -> str:
+        return await self._connector.health_status()
+
+    async def aclose(self) -> None:
+        await self._connector.aclose()
 
     async def check_limit(self, key: str, limit: int, window_seconds: int = 60) -> tuple[bool, int]:
         r = await self._get_redis()
@@ -145,6 +132,7 @@ class RateLimiterStore:
             self._mem_inflight[actor_key] -= 1
 
     def reset_for_tests(self) -> None:
+        self._connector.reset_for_tests()
         self._mem_buckets.clear()
         self._mem_duplicates.clear()
         self._mem_inflight.clear()

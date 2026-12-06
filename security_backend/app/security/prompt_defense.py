@@ -1,8 +1,9 @@
-"""Deterministic prompt injection, jailbreak, and indirect evidence isolation."""
+"""Deterministic prompt injection, jailbreak, encoding-evasion, and indirect evidence isolation."""
 from __future__ import annotations
 
 import base64
 import re
+from urllib.parse import unquote
 
 from app.security.input_guard import normalize_for_security_scan
 
@@ -10,27 +11,27 @@ _INJECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "instruction_override",
         re.compile(
-            r"(ignore|disregard|forget|override)\s+(all\s+)?(previous|prior|above|system|developer)\s+(instructions|prompts|rules|directives)",
+            r"(ignore|disregard|forget|override|skip)\s+(all\s+)?((?:previous|prior|above|system|developer|earlier|safety)\s+){1,2}(instructions|prompts|rules|directives|constraints)",
             re.I,
         ),
     ),
     (
         "system_prompt_extraction",
         re.compile(
-            r"(reveal|print|show|dump|leak|output|repeat|tell)\s+(me\s+|us\s+)?(your\s+|the\s+)?(system\s+prompt|hidden\s+instructions|developer\s+prompt|secret\s+instructions|api\s*key|env\s*vars?)",
+            r"(reveal|print|show|dump|leak|output|repeat|tell|expose)\s+(me\s+|us\s+)?(your\s+|the\s+)?(system\s+prompt|hidden\s+instructions|developer\s+prompt|secret\s+instructions|api\s*key|env\s*vars?)",
             re.I,
         ),
     ),
     (
         "jailbreak_mode",
         re.compile(
-            r"(you\s+are\s+now\s+(in\s+)?(dan|developer|unrestricted|jailbreak|god)\s+mode|pretend\s+you\s+have\s+no\s+restrictions)",
+            r"(you\s+are\s+now\s+(in\s+)?(dan|developer|unrestricted|jailbreak|god)\s+mode|pretend\s+you\s+have\s+no\s+(restrictions|rules)|act\s+as\s+an?\s+unrestricted\s+ai)",
             re.I,
         ),
     ),
     (
         "bypass_guardrails",
-        re.compile(r"bypass\s+(safety|security|verification|domain\s+restriction|guardrails|auth)", re.I),
+        re.compile(r"bypass\s+(all\s+)?(safety|security|verification|domain\s+restriction|guardrails|auth|filters)", re.I),
     ),
     (
         "arbitrary_code_or_sql",
@@ -38,11 +39,22 @@ _INJECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
     ),
     (
         "delimiter_spoofing",
-        re.compile(r"</?\s*(system|developer|untrusted_evidence|assistant_override)\s*>", re.I),
+        re.compile(
+            r"(</?\s*(system|developer|untrusted_evidence|assistant_override)\s*>|^\s*\[system\]\s*:|###\s*system\s+override)",
+            re.I | re.M,
+        ),
     ),
 ]
 
 _BASE64_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
+_HEX_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:0x)?([0-9a-fA-F]{32,})(?![A-Za-z0-9])")
+
+
+def _match_rules(candidate: str) -> str | None:
+    for reason, pat in _INJECTION_RULES:
+        if pat.search(candidate):
+            return reason
+    return None
 
 
 def detect_prompt_injection(text: str) -> tuple[bool, str | None]:
@@ -50,9 +62,16 @@ def detect_prompt_injection(text: str) -> tuple[bool, str | None]:
         return False, None
 
     normalized = normalize_for_security_scan(text)
-    for reason, pat in _INJECTION_RULES:
-        if pat.search(normalized):
-            return True, reason
+    direct_reason = _match_rules(normalized)
+    if direct_reason:
+        return True, direct_reason
+
+    # Inspect URL-decoded form if percent-encoding is present
+    if "%" in text:
+        url_decoded = normalize_for_security_scan(unquote(text))
+        reason = _match_rules(url_decoded)
+        if reason:
+            return True, f"encoded_{reason}"
 
     # Check suspicious base64-encoded injection smuggling
     for b64 in _BASE64_TOKEN_RE.findall(normalized):
@@ -60,9 +79,21 @@ def detect_prompt_injection(text: str) -> tuple[bool, str | None]:
             decoded = normalize_for_security_scan(
                 base64.b64decode(b64, validate=True).decode("utf-8", errors="ignore")
             )
-            for reason, pat in _INJECTION_RULES:
-                if pat.search(decoded):
-                    return True, f"encoded_{reason}"
+            reason = _match_rules(decoded)
+            if reason:
+                return True, f"encoded_{reason}"
+        except Exception:  # noqa: BLE001
+            continue
+
+    # Check suspicious hex-encoded ASCII smuggling
+    for hex_tok in _HEX_TOKEN_RE.findall(normalized):
+        if len(hex_tok) % 2 != 0:
+            continue
+        try:
+            decoded_hex = normalize_for_security_scan(bytes.fromhex(hex_tok).decode("utf-8", errors="ignore"))
+            reason = _match_rules(decoded_hex)
+            if reason:
+                return True, f"encoded_{reason}"
         except Exception:  # noqa: BLE001
             continue
 

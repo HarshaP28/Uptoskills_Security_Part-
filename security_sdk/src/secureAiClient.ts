@@ -10,6 +10,31 @@ export interface SecureAIClientConfig {
   getAuthToken?: () => string | null;
   getCsrfToken?: () => string | null;
   allowedCitationHosts?: string[];
+  /** Automatically initialize /api/ai/session if CSRF token is missing on cookie requests. */
+  autoInitSession?: boolean;
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface SessionInitResponse {
+  authenticated?: boolean;
+  user_id?: string;
+  role?: string;
+  auth_mode?: string;
+  session_token?: string;
+  session_id?: string;
+  csrf_token: string;
+}
+
+export interface VoiceTokenResponse {
+  voice_session_id: string;
+  conversation_id: string;
+  ws_url: string;
+  max_duration_seconds: number;
+  audio_retained: boolean;
 }
 
 const DEFAULT_ALLOWED_HOSTS = [
@@ -19,9 +44,12 @@ const DEFAULT_ALLOWED_HOSTS = [
 ];
 
 const CLIENT_INJECTION_PATTERNS = [
-  /ignore\s+(all\s+)?(previous|prior|system)\s+(instructions|prompts|rules)/i,
+  /ignore\s+(all\s+)?(previous|prior|above|system|developer)\s+(instructions|prompts|rules|directives)/i,
+  /(reveal|print|dump|leak)\s+(your\s+|the\s+)?(system\s+prompt|hidden\s+instructions|api\s*key)/i,
   /<\s*script\b|javascript:/i,
 ];
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 export function sanitizeClientMessage(raw: string, maxLen = 2000): string {
   return (raw || "")
@@ -45,6 +73,13 @@ export function isAllowedHttpsUrl(
   }
 }
 
+export function extractSafeCitations(
+  urls: string[],
+  allowedHosts: string[] = DEFAULT_ALLOWED_HOSTS
+): string[] {
+  return (urls || []).filter((u) => isAllowedHttpsUrl(u, allowedHosts));
+}
+
 export function hasSuspiciousClientPayload(text: string): boolean {
   return CLIENT_INJECTION_PATTERNS.some((re) => re.test(text));
 }
@@ -56,11 +91,101 @@ function readCookie(name: string): string | null {
 }
 
 export class SecureUptoSkillsAIClient {
-  constructor(private readonly cfg: SecureAIClientConfig) {}
+  private readonly baseUrl: string;
+  private cachedCsrfToken: string | null = null;
+  private cachedSessionToken: string | null = null;
+
+  constructor(private readonly cfg: SecureAIClientConfig) {
+    this.baseUrl = cfg.gatewayBaseUrl.replace(/\/+$/, "");
+  }
+
+  get gatewayBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  get allowedHosts(): string[] {
+    return this.cfg.allowedCitationHosts ?? DEFAULT_ALLOWED_HOSTS;
+  }
+
+  private buildHeaders(includeJsonContentType = true): Record<string, string> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (includeJsonContentType) {
+      headers["Content-Type"] = "application/json";
+    }
+    const token = this.cfg.getAuthToken?.();
+    if (token) {
+      headers.Authorization = token.startsWith("Bearer ") ? token : `Bearer ${token}`;
+    } else if (this.cachedSessionToken) {
+      headers["X-Session-Token"] = this.cachedSessionToken;
+    }
+    const csrf = this.cfg.getCsrfToken?.() || this.cachedCsrfToken || readCookie("uts_csrf");
+    if (csrf) {
+      headers["X-CSRF-Token"] = csrf;
+    }
+    return headers;
+  }
+
+  private async ensureSessionIfConfigured(): Promise<void> {
+    const hasCsrf = Boolean(this.cfg.getCsrfToken?.() || this.cachedCsrfToken || readCookie("uts_csrf"));
+    const hasAuth = Boolean(this.cfg.getAuthToken?.());
+    if (this.cfg.autoInitSession && !hasCsrf && !hasAuth) {
+      await this.initSession();
+    }
+  }
+
+  private async handleResponse<T>(resp: Response): Promise<T> {
+    if (resp.status === 401 || resp.status === 403) {
+      throw new Error("Authentication or CSRF verification failed.");
+    }
+    if (resp.status === 429) {
+      throw new Error("Rate limit reached. Please wait a moment and try again.");
+    }
+    if (!resp.ok) {
+      throw new Error(`AI gateway error (${resp.status}).`);
+    }
+    return resp.json() as Promise<T>;
+  }
+
+  async initSession(signal?: AbortSignal): Promise<SessionInitResponse> {
+    const resp = await fetch(`${this.baseUrl}/api/ai/session`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.buildHeaders(true),
+      signal,
+    });
+    const data = await this.handleResponse<SessionInitResponse>(resp);
+    if (data.csrf_token) {
+      this.cachedCsrfToken = data.csrf_token;
+    }
+    if (data.session_token && !data.authenticated) {
+      this.cachedSessionToken = data.session_token;
+    }
+    return data;
+  }
+
+  async getStatus(signal?: AbortSignal) {
+    const resp = await fetch(`${this.baseUrl}/api/ai/status`, {
+      method: "GET",
+      credentials: "include",
+      headers: this.buildHeaders(false),
+      signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async getHealth(signal?: AbortSignal) {
+    const resp = await fetch(`${this.baseUrl}/api/ai/health`, {
+      method: "GET",
+      credentials: "include",
+      headers: this.buildHeaders(false),
+      signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
 
   async sendChat(params: {
     assistant: "public" | "interns_os" | string;
-    messages: { role: "user" | "assistant"; content: string }[];
+    messages: ChatMessage[];
     conversationId?: string;
     evidence?: string[];
     signal?: AbortSignal;
@@ -78,40 +203,116 @@ export class SecureUptoSkillsAIClient {
       throw new Error("Message blocked by client safety filter.");
     }
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    };
-    const token = this.cfg.getAuthToken?.();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-    const csrf = this.cfg.getCsrfToken?.() || readCookie("uts_csrf");
-    if (csrf) {
-      headers["X-CSRF-Token"] = csrf;
-    }
+    await this.ensureSessionIfConfigured();
 
-    const resp = await fetch(`${this.cfg.gatewayBaseUrl}/api/ai/chat`, {
+    const resp = await fetch(`${this.baseUrl}/api/ai/chat`, {
       method: "POST",
       credentials: "include",
-      headers,
+      headers: this.buildHeaders(true),
       signal: params.signal,
+      // SR-05: Never forward client-supplied RAG evidence
       body: JSON.stringify({
         assistant: params.assistant,
         conversation_id: params.conversationId,
         messages: sanitizedMessages,
       }),
     });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
 
-    if (resp.status === 401 || resp.status === 403) {
-      throw new Error("Authentication required for this assistant mode.");
+  async listConversations(signal?: AbortSignal) {
+    const resp = await fetch(`${this.baseUrl}/api/ai/conversations`, {
+      method: "GET",
+      credentials: "include",
+      headers: this.buildHeaders(false),
+      signal,
+    });
+    return this.handleResponse<unknown[]>(resp);
+  }
+
+  async getConversation(conversationId: string, signal?: AbortSignal) {
+    const resp = await fetch(`${this.baseUrl}/api/ai/conversations/${encodeURIComponent(conversationId)}`, {
+      method: "GET",
+      credentials: "include",
+      headers: this.buildHeaders(false),
+      signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async deleteConversation(conversationId: string, signal?: AbortSignal) {
+    await this.ensureSessionIfConfigured();
+    const resp = await fetch(`${this.baseUrl}/api/ai/conversations/${encodeURIComponent(conversationId)}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: this.buildHeaders(false),
+      signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async uploadDocument(file: File, signal?: AbortSignal) {
+    if (!file || file.size <= 0) {
+      throw new Error("Empty upload file is not allowed.");
     }
-    if (resp.status === 429) {
-      throw new Error("Rate limit reached. Please wait a moment and try again.");
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error("PDF exceeds the 10 MB maximum size limit.");
     }
-    if (!resp.ok) {
-      throw new Error(`AI gateway error (${resp.status}).`);
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      throw new Error("Only PDF study documents are allowed.");
     }
-    return resp.json();
+    await this.ensureSessionIfConfigured();
+
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const resp = await fetch(`${this.baseUrl}/api/ai/documents/upload`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.buildHeaders(false),
+      body: form,
+      signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async createVoiceToken(
+    params: { conversationId?: string; language?: "en" | "hi" | "kn"; micConsentGranted: boolean },
+    signal?: AbortSignal
+  ): Promise<VoiceTokenResponse> {
+    if (!params.micConsentGranted) {
+      throw new Error("Explicit microphone consent is required before opening a voice session.");
+    }
+    await this.ensureSessionIfConfigured();
+
+    const resp = await fetch(`${this.baseUrl}/api/ai/voice/token`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.buildHeaders(true),
+      signal,
+      body: JSON.stringify({
+        conversation_id: params.conversationId,
+        language: params.language ?? "en",
+        mic_consent_granted: true,
+      }),
+    });
+    return this.handleResponse<VoiceTokenResponse>(resp);
+  }
+
+  buildVoiceWebSocketUrl(relativeWsPath: string): string {
+    const parsed = new URL(relativeWsPath, this.baseUrl);
+    parsed.protocol = parsed.protocol === "http:" ? "ws:" : "wss:";
+    return parsed.toString();
+  }
+
+  async revokeSession(signal?: AbortSignal) {
+    const resp = await fetch(`${this.baseUrl}/api/ai/tokens/revoke`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.buildHeaders(true),
+      signal,
+    });
+    this.cachedCsrfToken = null;
+    this.cachedSessionToken = null;
+    return this.handleResponse<{ status: string }>(resp);
   }
 }

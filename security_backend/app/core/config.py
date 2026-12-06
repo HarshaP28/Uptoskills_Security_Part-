@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
     uptoskills_auth_me_url: str = "https://uptoskill-ai-chatbot.vercel.app/api/auth/me"
     auth_verify_timeout_seconds: float = 5.0
+    auth_cache_ttl_seconds: int = 60
+    uptoskills_shared_jwt_secret: str = Field(default="", repr=False)
     auth_allow_local_dev_jwt: bool = True
 
     gateway_signing_secret: str = Field(
@@ -41,14 +43,25 @@ class Settings(BaseSettings):
     field_encryption_key: str = Field(default="", repr=False)
 
     database_url: str = "sqlite+aiosqlite:///./uptoskills_security.db"
+    postgres_pool_size: int = 20
+    postgres_max_overflow: int = 10
+    postgres_pool_recycle_seconds: int = 1800
+    postgres_command_timeout_seconds: float = 15.0
+    postgres_ssl_mode: Literal["disable", "require", "verify-ca", "verify-full"] = "disable"
+
     redis_url: str = "redis://localhost:6379/0"
     redis_allow_memory_fallback: bool = True
+    redis_socket_timeout_seconds: float = 1.0
+    redis_health_check_interval: int = 30
+    redis_ssl_cert_reqs: Literal["none", "optional", "required"] = "none"
 
     llm_primary_provider: Literal["gemini", "openai", "local"] = "gemini"
     gemini_api_key: str = Field(default="", repr=False)
     gemini_model: str = "gemini-2.5-flash"
     openai_api_key: str = Field(default="", repr=False)
     openai_model: str = "gpt-4o-mini"
+    openai_base_url: str = "https://api.openai.com/v1"
+    llm_timeout_seconds: float = 20.0
 
     rate_limit_chat_per_minute: int = 25
     rate_limit_upload_per_minute: int = 10
@@ -81,6 +94,12 @@ class Settings(BaseSettings):
                 raise ValueError("REDIS_ALLOW_MEMORY_FALLBACK must be false in production (SR-18)")
             if self.database_url.strip().lower().startswith("sqlite"):
                 raise ValueError("SQLite is forbidden in production; use PostgreSQL (SR-18)")
+            if not self.redis_url.strip().lower().startswith(("redis://", "rediss://")):
+                raise ValueError("REDIS_URL must use redis:// or rediss:// in production (SR-18)")
+            if not self.uptoskills_auth_me_url.strip().lower().startswith("https://"):
+                raise ValueError("UPTOSKILLS_AUTH_ME_URL must use HTTPS in production (SR-09)")
+            if not self.openai_base_url.strip().lower().startswith("https://"):
+                raise ValueError("OPENAI_BASE_URL must use HTTPS in production")
             for origin in self.cors_origins_list:
                 if not origin.startswith("https://"):
                     raise ValueError(f"Insecure non-HTTPS CORS origin in production: {origin}")
