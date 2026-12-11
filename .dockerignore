@@ -13,3 +13,7 @@ __pycache__
 !.env.example
 .pytest_cache
 .coverage
+logs/
+*.log
+*.jsonl
+security_backend/tests/.tmp_test

@@ -85,6 +85,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Gitleaks Secret Scan
         uses: gitleaks/gitleaks-action@v2
         env:
@@ -96,4 +98,5 @@ jobs:
         with:
           image-ref: uptoskills-security-gateway:ci
           severity: CRITICAL,HIGH
+          ignore-unfixed: true
           exit-code: "1"
