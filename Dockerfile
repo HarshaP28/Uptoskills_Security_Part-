@@ -12,7 +12,7 @@ WORKDIR /app
 COPY --from=builder /wheels /wheels
 RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels \
     && python -m pip install --no-cache-dir --upgrade "setuptools>=78.1.1" \
-    && rm -rf /usr/local/lib/python3.12/site-packages/setuptools-70*
+    && rm -rf /usr/local/lib/python3.12/ensurepip/_bundled /usr/local/lib/python3.12/site-packages/setuptools-70*
 COPY security_backend/ .
 RUN mkdir -p /app/logs && chown -R appuser:appgroup /app
 USER appuser
