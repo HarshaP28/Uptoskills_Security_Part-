@@ -151,6 +151,9 @@ export class SecureUptoSkillsAIClient {
     if (!resp.ok) {
       throw new Error(`AI gateway error (${resp.status}).`);
     }
+    if (resp.status === 204) {
+      return undefined as T;
+    }
     return resp.json() as Promise<T>;
   }
 
@@ -239,13 +242,13 @@ export class SecureUptoSkillsAIClient {
   }
 
   async getConversation(conversationId: string, signal?: AbortSignal) {
-    const resp = await fetch(`${this.baseUrl}/api/ai/conversations/${encodeURIComponent(conversationId)}`, {
+    const resp = await fetch(`${this.baseUrl}/api/ai/conversations/${encodeURIComponent(conversationId)}/messages`, {
       method: "GET",
       credentials: "include",
       headers: this.getAuthHeaders(false),
       signal,
     });
-    return this.handleResponse<Record<string, unknown>>(resp);
+    return this.handleResponse<unknown[]>(resp);
   }
 
   async deleteConversation(conversationId: string, signal?: AbortSignal) {
@@ -256,7 +259,28 @@ export class SecureUptoSkillsAIClient {
       headers: this.getAuthHeaders(false),
       signal,
     });
-    return this.handleResponse<Record<string, unknown>>(resp);
+    return this.handleResponse<void>(resp);
+  }
+
+  async listDocuments(signal?: AbortSignal) {
+    const resp = await fetch(`${this.baseUrl}/api/ai/documents`, {
+      method: "GET",
+      credentials: "include",
+      headers: this.getAuthHeaders(false),
+      signal,
+    });
+    return this.handleResponse<unknown[]>(resp);
+  }
+
+  async deleteDocument(docId: string, signal?: AbortSignal) {
+    await this.ensureSessionIfConfigured();
+    const resp = await fetch(`${this.baseUrl}/api/ai/documents/${encodeURIComponent(docId)}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: this.getAuthHeaders(false),
+      signal,
+    });
+    return this.handleResponse<void>(resp);
   }
 
   async uploadDocument(file: File, signal?: AbortSignal) {
@@ -264,10 +288,11 @@ export class SecureUptoSkillsAIClient {
       throw new Error("Empty upload file is not allowed.");
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      throw new Error("PDF exceeds the 10 MB maximum size limit.");
+      throw new Error("File exceeds the 10 MB maximum size limit.");
     }
-    if (!file.name.toLowerCase().endsWith(".pdf")) {
-      throw new Error("Only PDF study documents are allowed.");
+    const lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith(".pdf") && !lowerName.endsWith(".txt") && !lowerName.endsWith(".md")) {
+      throw new Error("Only PDF, TXT, or Markdown study documents are allowed.");
     }
     await this.ensureSessionIfConfigured();
 
@@ -279,6 +304,32 @@ export class SecureUptoSkillsAIClient {
       headers: this.getAuthHeaders(false),
       body: form,
       signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async sendVoiceTurn(
+    params: { conversationId: string; transcript: string },
+    signal?: AbortSignal
+  ) {
+    const clean = sanitizeClientMessage(params.transcript);
+    if (!clean) {
+      throw new Error("A non-empty voice transcript is required.");
+    }
+    if (hasSuspiciousClientPayload(clean)) {
+      throw new Error("Voice transcript blocked by client safety filter.");
+    }
+    await this.ensureSessionIfConfigured();
+
+    const resp = await fetch(`${this.baseUrl}/api/ai/voice/turn`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.getAuthHeaders(true),
+      signal,
+      body: JSON.stringify({
+        conversation_id: params.conversationId,
+        transcript: clean,
+      }),
     });
     return this.handleResponse<Record<string, unknown>>(resp);
   }

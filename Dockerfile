@@ -14,4 +14,4 @@ RUN chown -R appuser:appgroup /app
 USER appuser
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ai/health')"
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+CMD ["sh", "-c", "python -c \"import asyncio; from app.db.session import init_db; asyncio.run(init_db())\" && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2"]

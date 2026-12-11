@@ -33,11 +33,11 @@ Audited and built a complete defense-in-depth **AI Security Gateway (`security_b
 ## 3. Verified Security Scan & Test Results
 
 All checks executed cleanly after the final code changes:
-- **Backend Pytest (`pytest -q`)**: **83/83 passed** (`80.44s`), including continuous red-team corpus tests, password policy & single-use reset tests, GDPR/DPDP retention & DSAR tests, Gemini ↔ OpenAI failover + `SAFETY` mock tests, and local ASGI E2E checks.
+- **Backend Pytest (`pytest -q`)**: **85/85 passed** (`79.32s`), including multi-turn history SQLi/injection blocking, continuous red-team corpus tests, password policy & single-use reset tests, GDPR/DPDP retention & DSAR tests, Gemini ↔ OpenAI failover + `SAFETY` mock tests, cloud `postgres://` SSL normalization, and local ASGI E2E checks.
 - **Continuous Prompt-Injection Scorecard (`scripts/run_prompt_injection_eval.py`)**: **28/28 adversarial attacks blocked (`100.00%` recall)** across 10 attack categories and **0/10 benign false positives (`0.00%` FPR)**.
 - **Backend Lint (`ruff check app tests scripts`)**: **Passed** (`All checks passed!`).
-- **Backend SAST (`bandit -r app -ll`)**: **Passed** (`No issues identified`, `0` Medium, `0` High across `3,377` lines of code).
-- **Frontend SDK (`vitest run`, `tsc`, `npm audit`)**: **4/4 Vitest passed**, TypeScript build succeeded cleanly, **`0` vulnerabilities**.
+- **Backend SAST (`bandit -r app -ll`)**: **Passed** (`No issues identified`, `0` Medium, `0` High across `3,453` lines of code).
+- **Frontend SDK (`vitest run`, `tsc`, `npm audit`)**: **5/5 Vitest passed**, TypeScript build succeeded cleanly, **`0` vulnerabilities**.
 - **Previously Verified Python CVE Audit (`pip-audit -r requirements.txt`)**: **Passed** (`No known vulnerabilities found`; CI re-runs `pip-audit`, Gitleaks, and Trivy on push/PR).
 
 ---

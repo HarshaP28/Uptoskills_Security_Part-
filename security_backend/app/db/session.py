@@ -72,7 +72,11 @@ async def close_db() -> None:
 
 
 async def init_db() -> None:
-    async with get_engine().begin() as conn:
+    engine = get_engine()
+    async with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":
+            # Prevent multi-worker DDL race condition on cold startup
+            await conn.execute(text("SELECT pg_advisory_xact_lock(789456123)"))
         await conn.run_sync(Base.metadata.create_all)
 
 

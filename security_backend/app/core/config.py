@@ -97,6 +97,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _enforce_production_security(self) -> "Settings":
+        # Normalize cloud managed PostgreSQL URIs (Render/Neon/Supabase/Heroku) to asyncpg
+        raw_db = self.database_url.strip()
+        if raw_db.startswith("postgres://"):
+            self.database_url = "postgresql+asyncpg://" + raw_db[len("postgres://") :]
+        elif raw_db.startswith("postgresql://") and "+asyncpg" not in raw_db:
+            self.database_url = "postgresql+asyncpg://" + raw_db[len("postgresql://") :]
+
+        # asyncpg does not accept ?sslmode=... query arg directly; map cleanly to postgres_ssl_mode
+        if "sslmode=require" in self.database_url.lower():
+            if self.postgres_ssl_mode == "disable":
+                self.postgres_ssl_mode = "require"
+            self.database_url = self.database_url.replace("?sslmode=require", "").replace("&sslmode=require", "")
+
         if self.app_env == "production":
             if "dev-only-change-me" in self.gateway_signing_secret:
                 raise ValueError("GATEWAY_SIGNING_SECRET must be changed from dev default in production")

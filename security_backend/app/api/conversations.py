@@ -17,11 +17,12 @@ from app.db.models import Conversation, Message
 from app.db.session import get_db
 from app.security.auth import CallerIdentity, resolve_caller_identity, verify_owner
 from app.security.csrf_guard import enforce_csrf_for_cookie_auth
+from app.security.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/api/ai/conversations", tags=["conversations"])
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(enforce_rate_limit("chat", limit_override=60))])
 async def list_my_conversations(
     caller: CallerIdentity = Depends(resolve_caller_identity),
     db: AsyncSession = Depends(get_db),

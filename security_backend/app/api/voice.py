@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.metrics import SECURITY_BLOCKS_TOTAL
-from app.db.models import Conversation, Message, SecurityEvent
+from app.db.models import Conversation, Message, SecurityEvent, UsageLedger
 from app.db.session import get_db, get_session_factory
 from app.security.auth import CallerIdentity, hash_value, verify_owner
 from app.security.csrf_guard import enforce_csrf_for_cookie_auth
@@ -124,7 +124,7 @@ async def secure_voice_turn(
             "audio_retained": False,
         }
 
-    budget_ok, _ = await check_daily_token_budget(db)
+    budget_ok, _ = await check_daily_token_budget(db, actor_user_id=caller.user_id)
     reply = await generate_secure_ai_reply(
         assistant="voice",
         messages=[{"role": "user", "content": clean}],
@@ -133,6 +133,17 @@ async def secure_voice_turn(
     )
     db.add(Message(conversation_id=conv.id, role="user", content=clean, safety_status="safe"))
     db.add(Message(conversation_id=conv.id, role="assistant", content=reply.answer, safety_status="safe"))
+    db.add(
+        UsageLedger(
+            actor_user_id=caller.user_id,
+            provider=reply.provider_id,
+            model=reply.model,
+            prompt_tokens=reply.prompt_tokens,
+            completion_tokens=reply.completion_tokens,
+            total_tokens=reply.total_tokens,
+            blocked_or_fallback=reply.fallback_used,
+        )
+    )
     await db.commit()
     return {
         "success": True,
@@ -173,15 +184,17 @@ async def voice_ws(
                 rms = validate_pcm16_frame(raw)
                 await websocket.send_json({"type": "vad_ack", "rms": round(rms, 2), "audio_retained": False})
             elif mtype == "transcript":
-                clean = sanitize_user_text(str(msg.get("text", "")))
+                raw_transcript = str(msg.get("text", ""))
+                clean = sanitize_user_text(raw_transcript)
+                bad, _ = detect_sqli_or_xss(raw_transcript)
                 inj, _ = detect_prompt_injection(clean)
-                if inj:
+                if bad or inj:
                     await websocket.send_json(
                         {"type": "assistant_turn", "answer": "Blocked by AI safety policy.", "blocked": True}
                     )
                     continue
                 async with get_session_factory()() as db:
-                    budget_ok, _ = await check_daily_token_budget(db)
+                    budget_ok, _ = await check_daily_token_budget(db, actor_user_id=user_id)
                     reply = await generate_secure_ai_reply(
                         assistant="voice",
                         messages=[{"role": "user", "content": clean}],
@@ -190,6 +203,17 @@ async def voice_ws(
                     )
                     db.add(Message(conversation_id=conv_id, role="user", content=clean, safety_status="safe"))
                     db.add(Message(conversation_id=conv_id, role="assistant", content=reply.answer, safety_status="safe"))
+                    db.add(
+                        UsageLedger(
+                            actor_user_id=user_id,
+                            provider=reply.provider_id,
+                            model=reply.model,
+                            prompt_tokens=reply.prompt_tokens,
+                            completion_tokens=reply.completion_tokens,
+                            total_tokens=reply.total_tokens,
+                            blocked_or_fallback=reply.fallback_used,
+                        )
+                    )
                     await db.commit()
                 await websocket.send_json(
                     {"type": "assistant_turn", "answer": reply.answer, "blocked": False, "user": user_id}

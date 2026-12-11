@@ -112,8 +112,37 @@ describe("SecureUptoSkillsAIClient", () => {
     expect(headers["X-CSRF-Token"]).toBe("csrf-xyz");
     expect(headers["X-Session-Token"]).toBe("sess-1");
 
-    const badFile = new File(["not-a-pdf"], "malware.exe", { type: "application/octet-stream" });
-    await expect(client.uploadDocument(badFile)).rejects.toThrow("Only PDF");
+    const badFile = new File(["not-allowed"], "malware.exe", { type: "application/octet-stream" });
+    await expect(client.uploadDocument(badFile)).rejects.toThrow("Only PDF, TXT, or Markdown");
+  });
+
+  it("handles 204 No Content deletes, /messages path, and voice turn requests", async () => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (target.endsWith("/messages")) {
+        return new Response(JSON.stringify([{ id: "m-1", role: "user", content: "Hi" }]), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true, blocked: false, answer: "Reply" }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new SecureUptoSkillsAIClient({
+      gatewayBaseUrl: "https://ai-gateway.uptoskills.com",
+      getAuthToken: () => "jwt-tok",
+    });
+
+    const msgs = await client.getConversation("conv-123");
+    expect(msgs).toHaveLength(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("https://ai-gateway.uptoskills.com/api/ai/conversations/conv-123/messages");
+
+    await expect(client.deleteConversation("conv-123")).resolves.toBeUndefined();
+    await expect(client.deleteDocument("doc-456")).resolves.toBeUndefined();
+
+    const vt = await client.sendVoiceTurn({ conversationId: "conv-123", transcript: "Summarize tasks" });
+    expect(vt.answer).toBe("Reply");
   });
 
   it("strips browser evidence in drop-in fetch guard and supports password/privacy endpoints", async () => {

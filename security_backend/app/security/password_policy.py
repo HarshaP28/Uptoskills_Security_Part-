@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.models import PasswordCredential, PasswordResetToken, SecurityEvent, UserSessionEpoch
+from app.security.abuse_guard import abuse_store
 from app.security.auth import auth_cache, hash_value
 
 _PBKDF2_ITERATIONS = 600_000
@@ -247,5 +248,6 @@ async def confirm_password_reset(
         )
     )
     await db.commit()
+    await abuse_store.revoke_account_before(record.account_hash, int(now.timestamp()))
     auth_cache.reset_for_tests()
     return True, "Password updated and active sessions revoked.", []

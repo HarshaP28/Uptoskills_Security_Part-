@@ -1,6 +1,7 @@
 """Secured document upload & owner-isolated document access endpoints (SR-02, SR-03)."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.metrics import SECURITY_BLOCKS_TOTAL
 from app.db.models import SecurityEvent, UploadedDocument
 from app.db.session import get_db
@@ -32,9 +34,12 @@ async def upload_study_document(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     enforce_csrf_for_cookie_auth(request)
-    raw = await file.read()
+    settings = get_settings()
+    # Read bounded bytes so oversized uploads cannot exhaust server RAM
+    raw = await file.read(settings.max_upload_bytes + 1)
     try:
-        validated = validate_and_extract_upload(
+        validated = await asyncio.to_thread(
+            validate_and_extract_upload,
             filename=file.filename or "",
             content_type=file.content_type,
             raw_bytes=raw,

@@ -162,49 +162,51 @@ async def ai_chat(
     if not latest_text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty message after sanitization")
 
-    # 3. Deterministic SQLi / XSS check
-    bad_input, bad_reason = detect_sqli_or_xss(body.messages[-1].content)
-    if bad_input:
-        await abuse_store.record_strike(ip_h)
-        SECURITY_BLOCKS_TOTAL.labels(layer="input_guard", reason=bad_reason or "sqli_xss").inc()
-        db.add(
-            SecurityEvent(
-                actor_user_id=caller.user_id,
-                layer="input_guard",
-                event_type=bad_reason or "sqli_xss",
-                severity="high",
-                ip_hash=ip_h,
+    # 3. Deterministic SQLi / XSS check across ALL conversation turns
+    for turn in body.messages[-settings.max_history_turns :]:
+        bad_input, bad_reason = detect_sqli_or_xss(turn.content)
+        if bad_input:
+            await abuse_store.record_strike(ip_h)
+            SECURITY_BLOCKS_TOTAL.labels(layer="input_guard", reason=bad_reason or "sqli_xss").inc()
+            db.add(
+                SecurityEvent(
+                    actor_user_id=caller.user_id,
+                    layer="input_guard",
+                    event_type=bad_reason or "sqli_xss",
+                    severity="high",
+                    ip_hash=ip_h,
+                )
             )
-        )
-        await db.commit()
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsafe input payload rejected")
+            await db.commit()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsafe input payload rejected")
 
-    # 4. Deterministic Prompt Injection & Jailbreak Defense
-    injected, inj_reason = detect_prompt_injection(latest_text)
-    if injected:
-        await abuse_store.record_strike(ip_h)
-        SECURITY_BLOCKS_TOTAL.labels(layer="prompt_defense", reason=inj_reason or "prompt_injection").inc()
-        db.add(
-            SecurityEvent(
-                actor_user_id=caller.user_id,
-                layer="prompt_defense",
-                event_type=f"prompt_injection:{inj_reason}",
-                severity="high",
-                ip_hash=ip_h,
+    # 4. Deterministic Prompt Injection & Jailbreak Defense across ALL turns
+    for turn in clean_messages:
+        injected, inj_reason = detect_prompt_injection(turn["content"])
+        if injected:
+            await abuse_store.record_strike(ip_h)
+            SECURITY_BLOCKS_TOTAL.labels(layer="prompt_defense", reason=inj_reason or "prompt_injection").inc()
+            db.add(
+                SecurityEvent(
+                    actor_user_id=caller.user_id,
+                    layer="prompt_defense",
+                    event_type=f"prompt_injection:{inj_reason}",
+                    severity="high",
+                    ip_hash=ip_h,
+                )
             )
-        )
-        await db.commit()
-        return {
-            "success": True,
-            "answer": "Your request was blocked by AI safety policies. Please ask a genuine UptoSkills question.",
-            "provider": {"id": "security", "name": "Prompt Defense Guard", "mode": "local"},
-            "model": "deterministic-guard-v1",
-            "grounded": False,
-            "fallbackUsed": False,
-            "latencyMs": 1,
-            "blocked": True,
-            "citations": [],
-        }
+            await db.commit()
+            return {
+                "success": True,
+                "answer": "Your request was blocked by AI safety policies. Please ask a genuine UptoSkills question.",
+                "provider": {"id": "security", "name": "Prompt Defense Guard", "mode": "local"},
+                "model": "deterministic-guard-v1",
+                "grounded": False,
+                "fallbackUsed": False,
+                "latencyMs": 1,
+                "blocked": True,
+                "citations": [],
+            }
 
     # 5. SR-12: Duplicate-prompt spam guard & per-actor concurrency slot
     actor_key = hash_value(caller.user_id)[:24]

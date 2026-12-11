@@ -28,6 +28,7 @@ class AbuseAndRevocationStore:
         self._strikes: dict[str, list[float]] = defaultdict(list)
         self._quarantined_until: dict[str, float] = {}
         self._revoked_jtis: dict[str, float] = {}
+        self._account_cutoffs: dict[str, int] = {}
 
     async def _get_redis(self) -> aioredis.Redis | None:
         return await self._connector.get_client()
@@ -103,11 +104,34 @@ class AbuseAndRevocationStore:
             return False
         return True
 
+    async def revoke_account_before(self, account_hash: str, cutoff_ts: int, ttl_seconds: int = 86400 * 30) -> None:
+        if not account_hash:
+            return
+        r = await self._get_redis()
+        if r is not None:
+            await r.set(f"sec:acct_cutoff:{account_hash}", str(cutoff_ts), ex=ttl_seconds)
+            return
+        self._account_cutoffs[account_hash] = cutoff_ts
+
+    async def is_account_revoked_before(self, account_hash: str, iat_ts: int | None) -> bool:
+        if not account_hash or iat_ts is None:
+            return False
+        r = await self._get_redis()
+        cutoff: int | None = None
+        if r is not None:
+            raw = await r.get(f"sec:acct_cutoff:{account_hash}")
+            if raw is not None:
+                cutoff = int(raw)
+        else:
+            cutoff = self._account_cutoffs.get(account_hash)
+        return cutoff is not None and int(iat_ts) < cutoff
+
     def reset_for_tests(self) -> None:
         self._connector.reset_for_tests()
         self._strikes.clear()
         self._quarantined_until.clear()
         self._revoked_jtis.clear()
+        self._account_cutoffs.clear()
 
 
 abuse_store = AbuseAndRevocationStore()

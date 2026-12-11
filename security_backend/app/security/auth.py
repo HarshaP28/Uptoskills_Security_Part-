@@ -140,18 +140,20 @@ def extract_user_payload(data: Any) -> tuple[str, str] | None:
     return None
 
 
-def _read_unverified_jwt_jti(authorization: str | None) -> str | None:
+def _read_unverified_jwt_meta(authorization: str | None) -> tuple[str | None, str | None, int | None]:
     if not authorization or not authorization.lower().startswith("bearer "):
-        return None
+        return None, None, None
     raw_tok = authorization.split(" ", 1)[1].strip()
     if raw_tok.count(".") != 2:
-        return None
+        return None, None, None
     try:
         unverified = jwt.decode(raw_tok, options={"verify_signature": False, "verify_exp": False})
         jti = unverified.get("jti")
-        return str(jti) if jti else None
+        email = unverified.get("email") or unverified.get("sub")
+        iat = unverified.get("iat")
+        return (str(jti) if jti else None, str(email).strip().lower() if email else None, int(iat) if iat is not None else None)
     except Exception:  # noqa: BLE001
-        return None
+        return None, None, None
 
 
 def hash_value(raw: str) -> str:
@@ -225,10 +227,14 @@ async def _verify_with_existing_website_auth(
     if not authorization and not cookie_header:
         return None
 
-    # Honor JTI revocation immediately even for cached/website Bearer tokens
-    bearer_jti = _read_unverified_jwt_jti(authorization)
+    # Honor JTI revocation & post-password-reset session epoch cutoffs immediately
+    bearer_jti, bearer_acct, bearer_iat = _read_unverified_jwt_meta(authorization)
     if bearer_jti and await abuse_store.is_jti_revoked(bearer_jti):
         return None
+    if bearer_acct and bearer_iat is not None:
+        acct_h = hash_value(f"acct:{bearer_acct}")
+        if await abuse_store.is_account_revoked_before(acct_h, bearer_iat):
+            return None
 
     # Optional fast-path: shared JWT secret issued directly by UptoSkills backend
     if settings.uptoskills_shared_jwt_secret and authorization and authorization.lower().startswith("bearer "):

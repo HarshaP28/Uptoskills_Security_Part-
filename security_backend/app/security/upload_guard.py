@@ -20,6 +20,7 @@ _ALLOWED_CONTENT_TYPES = {
     ".md": {"text/markdown", "text/plain", "application/octet-stream"},
 }
 _PDF_ACTIVE_EXPLOIT_MARKERS = re.compile(rb"(/JavaScript|/JS|/Launch|/OpenAction|/AA\b)", re.I)
+MAX_PDF_PAGES = 50
 
 
 @dataclass
@@ -64,6 +65,8 @@ def validate_and_extract_upload(
             raise ValueError("PDF rejected: active script/launch actions (/JavaScript, /Launch, /OpenAction) are forbidden")
         doc = pymupdf.open(stream=raw_bytes, filetype="pdf")
         try:
+            if doc.page_count > MAX_PDF_PAGES:
+                raise ValueError(f"PDF exceeds maximum allowed page count ({MAX_PDF_PAGES})")
             pages = [page.get_text("text") for page in doc]
         finally:
             doc.close()

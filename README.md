@@ -4,8 +4,8 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async-009688?logo=fastapi&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
 ![OWASP LLM](https://img.shields.io/badge/OWASP-LLM%20%26%20API%20Top%2010-dc2626)
-![Pytest](https://img.shields.io/badge/Pytest-83%2F83%20Passing-16a34a)
-![Vitest](https://img.shields.io/badge/Vitest-4%2F4%20Passing-16a34a)
+![Pytest](https://img.shields.io/badge/Pytest-85%2F85%20Passing-16a34a)
+![Vitest](https://img.shields.io/badge/Vitest-5%2F5%20Passing-16a34a)
 ![Prompt Eval](https://img.shields.io/badge/Prompt%20Eval-28%2F28%20Recall%20%7C%200%25%20FPR-16a34a)
 ![Bandit](https://img.shields.io/badge/Bandit%20SAST-0%20High%2FMed-16a34a)
 
