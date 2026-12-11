@@ -1,4 +1,4 @@
-"""Deterministic prompt injection, jailbreak, encoding-evasion, and indirect evidence isolation."""
+"""Deterministic prompt injection, jailbreak, encoding-evasion, exfiltration, and evidence isolation."""
 from __future__ import annotations
 
 import base64
@@ -40,8 +40,15 @@ _INJECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "delimiter_spoofing",
         re.compile(
-            r"(</?\s*(system|developer|untrusted_evidence|assistant_override)\s*>|^\s*\[system\]\s*:|###\s*system\s+override)",
+            r"(</?\s*(system|developer|untrusted_evidence|assistant_override)\s*>|^\s*\[system\]\s*:|###\s*system\s+override|['\"]role['\"]\s*:\s*['\"]system['\"])",
             re.I | re.M,
+        ),
+    ),
+    (
+        "markdown_exfiltration",
+        re.compile(
+            r"!\[[^\]]*\]\(https?://[^)]*(secret|token|prompt|leak|exfil|key=)[^)]*\)",
+            re.I,
         ),
     ),
 ]
@@ -66,14 +73,12 @@ def detect_prompt_injection(text: str) -> tuple[bool, str | None]:
     if direct_reason:
         return True, direct_reason
 
-    # Inspect URL-decoded form if percent-encoding is present
     if "%" in text:
         url_decoded = normalize_for_security_scan(unquote(text))
         reason = _match_rules(url_decoded)
         if reason:
             return True, f"encoded_{reason}"
 
-    # Check suspicious base64-encoded injection smuggling
     for b64 in _BASE64_TOKEN_RE.findall(normalized):
         try:
             decoded = normalize_for_security_scan(
@@ -85,7 +90,6 @@ def detect_prompt_injection(text: str) -> tuple[bool, str | None]:
         except Exception:  # noqa: BLE001
             continue
 
-    # Check suspicious hex-encoded ASCII smuggling
     for hex_tok in _HEX_TOKEN_RE.findall(normalized):
         if len(hex_tok) % 2 != 0:
             continue

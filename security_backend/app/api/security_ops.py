@@ -1,6 +1,8 @@
 """Security monitoring, health, and Prometheus metrics endpoints."""
 from __future__ import annotations
 
+import time
+
 # pyrefly: ignore[missing-import]
 from fastapi import APIRouter, Depends, Header, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -11,12 +13,14 @@ from sqlalchemy import select
 # pyrefly: ignore[missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.db.models import SecurityEvent
-from app.db.session import db_healthy, get_db
+from app.db.session import db_healthy, get_db, get_engine
 from app.security.abuse_guard import abuse_store
 from app.security.auth import CallerIdentity, verify_scoped_token
 from app.security.rate_limit import rate_limiter
 from app.security.rbac import require_permission
+from app.services.ai_gateway import get_provider_status_payload
 
 router = APIRouter(prefix="/api/ai", tags=["security-ops"])
 
@@ -32,6 +36,64 @@ async def health_check(response: Response) -> dict[str, str]:
         "status": "ok" if overall_ok else "degraded",
         "database": "ok" if db_ok else "down",
         "redis": redis_state,
+    }
+
+
+@router.get("/health/deep", dependencies=[Depends(require_permission("security:read"))])
+async def deep_infra_verification(response: Response) -> dict:
+    """Admin-only deep verification of managed PostgreSQL, Redis persistence, and prod security flags."""
+    settings = get_settings()
+    t_db = time.perf_counter()
+    db_ok = await db_healthy()
+    db_latency_ms = round((time.perf_counter() - t_db) * 1000, 2)
+    db_dialect = get_engine().dialect.name
+
+    t_red = time.perf_counter()
+    redis_state = await rate_limiter.health_status()
+    redis_roundtrip_ok = False
+    r_client = await rate_limiter._get_redis()  # noqa: SLF001
+    if r_client is not None:
+        probe_key = "sec:health:probe"
+        await r_client.set(probe_key, "1", ex=15)
+        redis_roundtrip_ok = (await r_client.get(probe_key)) == "1"
+        await r_client.delete(probe_key)
+    redis_latency_ms = round((time.perf_counter() - t_red) * 1000, 2)
+
+    prod_ready = (
+        db_ok
+        and db_dialect == "postgresql"
+        and redis_state == "ok"
+        and redis_roundtrip_ok
+        and settings.require_https
+        and not settings.auth_allow_local_dev_jwt
+        and not settings.redis_allow_memory_fallback
+    )
+    if not db_ok:
+        response.status_code = 503
+
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "app_env": settings.app_env,
+        "production_ready": prod_ready,
+        "database": {
+            "healthy": db_ok,
+            "dialect": db_dialect,
+            "ssl_mode": settings.postgres_ssl_mode,
+            "latency_ms": db_latency_ms,
+        },
+        "redis": {
+            "state": redis_state,
+            "write_roundtrip_ok": redis_roundtrip_ok,
+            "memory_fallback_allowed": settings.redis_allow_memory_fallback,
+            "latency_ms": redis_latency_ms,
+        },
+        "security_posture": {
+            "require_https": settings.require_https,
+            "auth_allow_local_dev_jwt": settings.auth_allow_local_dev_jwt,
+            "cors_origins_count": len(settings.cors_origins_list),
+            "raw_audio_retained": settings.retain_raw_audio,
+        },
+        "llm_gateway": get_provider_status_payload(),
     }
 
 

@@ -27,12 +27,20 @@ jobs:
       - name: Bandit SAST scan
         working-directory: security_backend
         run: bandit -r app -ll
-      - name: Pytest security & regression suite
+      - name: Pytest security, auth, privacy & regression suite
         working-directory: security_backend
         env:
           APP_ENV: test
           REDIS_ALLOW_MEMORY_FALLBACK: "true"
         run: pytest -v --cov=app
+      - name: Managed infra & local ASGI E2E smoke check
+        working-directory: security_backend
+        env:
+          APP_ENV: test
+          REDIS_ALLOW_MEMORY_FALLBACK: "true"
+        run: |
+          python scripts/verify_managed_infra.py
+          python scripts/verify_live_website_e2e.py --website-url "" --local-app
       - name: Dependency CVE audit (pip-audit)
         working-directory: security_backend
         run: pip-audit -r requirements.txt

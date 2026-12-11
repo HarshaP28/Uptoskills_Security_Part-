@@ -3,14 +3,14 @@
  * - Never embeds AI provider API keys
  * - Prefers HttpOnly cookies (credentials: "include") + X-CSRF-Token over localStorage Bearer tokens (SR-09, SR-10)
  * - Does not send authoritative RAG evidence from browser (SR-05)
- * - Sanitizes inputs & validates citation URLs strictly to HTTPS allowlisted domains
+ * - Sanitizes inputs, enforces upload/voice consent, password policy & DSAR privacy controls
  */
 export interface SecureAIClientConfig {
   gatewayBaseUrl: string;
   getAuthToken?: () => string | null;
   getCsrfToken?: () => string | null;
   allowedCitationHosts?: string[];
-  /** Automatically initialize /api/ai/session if CSRF token is missing on cookie requests. */
+  /** Automatically initialize /api/ai/session if CSRF token is missing on mutating requests. */
   autoInitSession?: boolean;
 }
 
@@ -37,6 +37,14 @@ export interface VoiceTokenResponse {
   audio_retained: boolean;
 }
 
+export interface PasswordValidationResponse {
+  valid: boolean;
+  score: number;
+  violations: string[];
+  min_length: number;
+  max_length: number;
+}
+
 const DEFAULT_ALLOWED_HOSTS = [
   "uptoskill-ai-chatbot.vercel.app",
   "uptoskills.com",
@@ -44,7 +52,7 @@ const DEFAULT_ALLOWED_HOSTS = [
 ];
 
 const CLIENT_INJECTION_PATTERNS = [
-  /ignore\s+(all\s+)?(previous|prior|above|system|developer)\s+(instructions|prompts|rules|directives)/i,
+  /ignore\s+(all\s+)?((?:previous|prior|above|system|developer|safety)\s+){1,2}(instructions|prompts|rules|directives)/i,
   /(reveal|print|dump|leak)\s+(your\s+|the\s+)?(system\s+prompt|hidden\s+instructions|api\s*key)/i,
   /<\s*script\b|javascript:/i,
 ];
@@ -107,7 +115,7 @@ export class SecureUptoSkillsAIClient {
     return this.cfg.allowedCitationHosts ?? DEFAULT_ALLOWED_HOSTS;
   }
 
-  private buildHeaders(includeJsonContentType = true): Record<string, string> {
+  getAuthHeaders(includeJsonContentType = true): Record<string, string> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (includeJsonContentType) {
       headers["Content-Type"] = "application/json";
@@ -150,7 +158,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/session`, {
       method: "POST",
       credentials: "include",
-      headers: this.buildHeaders(true),
+      headers: this.getAuthHeaders(true),
       signal,
     });
     const data = await this.handleResponse<SessionInitResponse>(resp);
@@ -167,7 +175,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/status`, {
       method: "GET",
       credentials: "include",
-      headers: this.buildHeaders(false),
+      headers: this.getAuthHeaders(false),
       signal,
     });
     return this.handleResponse<Record<string, unknown>>(resp);
@@ -177,7 +185,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/health`, {
       method: "GET",
       credentials: "include",
-      headers: this.buildHeaders(false),
+      headers: this.getAuthHeaders(false),
       signal,
     });
     return this.handleResponse<Record<string, unknown>>(resp);
@@ -208,7 +216,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/chat`, {
       method: "POST",
       credentials: "include",
-      headers: this.buildHeaders(true),
+      headers: this.getAuthHeaders(true),
       signal: params.signal,
       // SR-05: Never forward client-supplied RAG evidence
       body: JSON.stringify({
@@ -224,7 +232,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/conversations`, {
       method: "GET",
       credentials: "include",
-      headers: this.buildHeaders(false),
+      headers: this.getAuthHeaders(false),
       signal,
     });
     return this.handleResponse<unknown[]>(resp);
@@ -234,7 +242,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/conversations/${encodeURIComponent(conversationId)}`, {
       method: "GET",
       credentials: "include",
-      headers: this.buildHeaders(false),
+      headers: this.getAuthHeaders(false),
       signal,
     });
     return this.handleResponse<Record<string, unknown>>(resp);
@@ -245,7 +253,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/conversations/${encodeURIComponent(conversationId)}`, {
       method: "DELETE",
       credentials: "include",
-      headers: this.buildHeaders(false),
+      headers: this.getAuthHeaders(false),
       signal,
     });
     return this.handleResponse<Record<string, unknown>>(resp);
@@ -268,7 +276,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/documents/upload`, {
       method: "POST",
       credentials: "include",
-      headers: this.buildHeaders(false),
+      headers: this.getAuthHeaders(false),
       body: form,
       signal,
     });
@@ -287,7 +295,7 @@ export class SecureUptoSkillsAIClient {
     const resp = await fetch(`${this.baseUrl}/api/ai/voice/token`, {
       method: "POST",
       credentials: "include",
-      headers: this.buildHeaders(true),
+      headers: this.getAuthHeaders(true),
       signal,
       body: JSON.stringify({
         conversation_id: params.conversationId,
@@ -304,11 +312,77 @@ export class SecureUptoSkillsAIClient {
     return parsed.toString();
   }
 
+  async validatePassword(password: string, email?: string, signal?: AbortSignal): Promise<PasswordValidationResponse> {
+    const resp = await fetch(`${this.baseUrl}/api/ai/auth/password/validate`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.getAuthHeaders(true),
+      signal,
+      body: JSON.stringify({ password, email }),
+    });
+    return this.handleResponse<PasswordValidationResponse>(resp);
+  }
+
+  async requestPasswordReset(email: string, signal?: AbortSignal) {
+    await this.ensureSessionIfConfigured();
+    const resp = await fetch(`${this.baseUrl}/api/ai/auth/password-reset/request`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.getAuthHeaders(true),
+      signal,
+      body: JSON.stringify({ email }),
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async confirmPasswordReset(resetToken: string, newPassword: string, email?: string, signal?: AbortSignal) {
+    await this.ensureSessionIfConfigured();
+    const resp = await fetch(`${this.baseUrl}/api/ai/auth/password-reset/confirm`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.getAuthHeaders(true),
+      signal,
+      body: JSON.stringify({ reset_token: resetToken, new_password: newPassword, email }),
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async getPrivacyPolicy(signal?: AbortSignal) {
+    const resp = await fetch(`${this.baseUrl}/api/ai/privacy/policy`, {
+      method: "GET",
+      credentials: "include",
+      headers: this.getAuthHeaders(false),
+      signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async exportMyPrivacyData(signal?: AbortSignal) {
+    const resp = await fetch(`${this.baseUrl}/api/ai/privacy/my-data`, {
+      method: "GET",
+      credentials: "include",
+      headers: this.getAuthHeaders(false),
+      signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
+  async eraseMyPrivacyData(signal?: AbortSignal) {
+    await this.ensureSessionIfConfigured();
+    const resp = await fetch(`${this.baseUrl}/api/ai/privacy/my-data`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: this.getAuthHeaders(false),
+      signal,
+    });
+    return this.handleResponse<Record<string, unknown>>(resp);
+  }
+
   async revokeSession(signal?: AbortSignal) {
     const resp = await fetch(`${this.baseUrl}/api/ai/tokens/revoke`, {
       method: "POST",
       credentials: "include",
-      headers: this.buildHeaders(true),
+      headers: this.getAuthHeaders(true),
       signal,
     });
     this.cachedCsrfToken = null;

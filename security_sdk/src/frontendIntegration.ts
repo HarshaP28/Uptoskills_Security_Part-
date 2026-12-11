@@ -1,8 +1,8 @@
 /**
  * Drop-in Vite / React frontend integration helpers for https://uptoskill-ai-chatbot.vercel.app/.
- * Allows attaching the security gateway without rewriting existing UI components.
+ * Allows attaching the production HTTPS Security Gateway without rewriting existing UI components.
  */
-import { SecureUptoSkillsAIClient, isAllowedHttpsUrl } from "./secureAiClient";
+import { SecureAIClientConfig, SecureUptoSkillsAIClient, isAllowedHttpsUrl } from "./secureAiClient";
 
 export function buildSafeExternalLinkProps(
   rawUrl: string,
@@ -21,7 +21,7 @@ export function buildSafeExternalLinkProps(
 /**
  * Wraps `globalThis.fetch` so any frontend calls targeting `/api/ai/*` automatically:
  * 1. Route to the configured HTTPS Security Gateway
- * 2. Include HttpOnly session cookies (`credentials: "include"`) and `X-CSRF-Token`
+ * 2. Include HttpOnly session cookies (`credentials: "include"`), CSRF & Auth headers
  * 3. Strip any client-supplied RAG `evidence` array (SR-05)
  */
 export function installUptoSkillsSecurityFetchGuard(client: SecureUptoSkillsAIClient): () => void {
@@ -38,6 +38,13 @@ export function installUptoSkillsSecurityFetchGuard(client: SecureUptoSkillsAICl
     const targetUrl = `${client.gatewayBaseUrl}${parsed.pathname}${parsed.search}`;
 
     const headers = new Headers(init?.headers || {});
+    const defaultHeaders = client.getAuthHeaders(false);
+    for (const [k, v] of Object.entries(defaultHeaders)) {
+      if (!headers.has(k)) {
+        headers.set(k, v);
+      }
+    }
+
     let body = init?.body;
     if (typeof body === "string" && parsed.pathname.endsWith("/api/ai/chat")) {
       try {
@@ -62,4 +69,22 @@ export function installUptoSkillsSecurityFetchGuard(client: SecureUptoSkillsAICl
   return () => {
     globalThis.fetch = originalFetch;
   };
+}
+
+/**
+ * One-line production initializer for Vite `src/main.tsx`.
+ * Installs the fetch guard and pre-warms `/api/ai/session` for CSRF + cookie binding.
+ */
+export async function bootstrapUptoSkillsSecurity(cfg: SecureAIClientConfig): Promise<{
+  client: SecureUptoSkillsAIClient;
+  uninstall: () => void;
+}> {
+  const client = new SecureUptoSkillsAIClient({ autoInitSession: true, ...cfg });
+  const uninstall = installUptoSkillsSecurityFetchGuard(client);
+  try {
+    await client.initSession();
+  } catch {
+    // Keep fetch guard active even if initial offline/session bootstrap fails
+  }
+  return { client, uninstall };
 }

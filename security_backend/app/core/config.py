@@ -77,6 +77,20 @@ class Settings(BaseSettings):
     voice_silence_timeout_seconds: int = 45
     retain_raw_audio: bool = False
 
+    # Password Policy & Reset Governance (NIST SP 800-63B / OWASP ASVS)
+    password_min_length: int = 12
+    password_max_length: int = 128
+    password_reset_ttl_minutes: int = 15
+    password_reset_max_attempts: int = 5
+    password_reset_webhook_url: str = Field(default="", repr=False)
+
+    # Data Privacy & Retention Windows (Days / Hours)
+    retention_conversations_days: int = 90
+    retention_soft_deleted_grace_days: int = 7
+    retention_security_events_days: int = 180
+    retention_usage_ledger_days: int = 365
+    retention_reset_tokens_hours: int = 24
+
     allowed_external_domains: str = (
         "uptoskill-ai-chatbot.vercel.app,uptoskills.com,gateway.uptoskills.com"
     )

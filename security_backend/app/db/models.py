@@ -126,3 +126,38 @@ class UsageLedger(Base):
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)
     blocked_or_fallback: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class PasswordCredential(Base):
+    """PBKDF2-HMAC-SHA256 credential store for gateway-managed or fallback auth resets."""
+
+    __tablename__ = "password_credentials"
+
+    account_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class PasswordResetToken(Base):
+    """Single-use, time-bound, HMAC-SHA256 hashed password reset token (never plaintext)."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    account_hash: Mapped[str] = mapped_column(String(64), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    request_ip_hash: Mapped[str] = mapped_column(String(64), default="")
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UserSessionEpoch(Base):
+    """Tracks account-wide token invalidation cutoff after password reset or security revoke."""
+
+    __tablename__ = "user_session_epochs"
+
+    account_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    revoked_before: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

@@ -7,6 +7,7 @@ import {
   sanitizeClientMessage,
 } from "./secureAiClient";
 import {
+  bootstrapUptoSkillsSecurity,
   buildSafeExternalLinkProps,
   installUptoSkillsSecurityFetchGuard,
 } from "./frontendIntegration";
@@ -115,14 +116,25 @@ describe("SecureUptoSkillsAIClient", () => {
     await expect(client.uploadDocument(badFile)).rejects.toThrow("Only PDF");
   });
 
-  it("strips browser evidence in drop-in fetch guard", async () => {
-    const baseFetch = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  it("strips browser evidence in drop-in fetch guard and supports password/privacy endpoints", async () => {
+    const baseFetch = vi.fn(async (url: RequestInfo | URL) => {
+      const u = String(url);
+      if (u.endsWith("/api/ai/session")) {
+        return new Response(JSON.stringify({ csrf_token: "csrf-boot", session_token: "sess-boot" }), { status: 200 });
+      }
+      if (u.endsWith("/api/ai/auth/password/validate")) {
+        return new Response(JSON.stringify({ valid: true, score: 95, violations: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
     vi.stubGlobal("fetch", baseFetch);
 
-    const client = new SecureUptoSkillsAIClient({
+    const { client, uninstall } = await bootstrapUptoSkillsSecurity({
       gatewayBaseUrl: "https://ai-gateway.uptoskills.com",
     });
-    const uninstall = installUptoSkillsSecurityFetchGuard(client);
+
+    const pwRes = await client.validatePassword("UptoSkills#Strong2026!");
+    expect(pwRes.valid).toBe(true);
 
     await fetch("/api/ai/chat", {
       method: "POST",
@@ -134,10 +146,10 @@ describe("SecureUptoSkillsAIClient", () => {
     });
 
     uninstall();
-    expect(baseFetch).toHaveBeenCalledTimes(1);
-    const [targetUrl, init] = baseFetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(targetUrl).toBe("https://ai-gateway.uptoskills.com/api/ai/chat");
-    expect(init.credentials).toBe("include");
-    expect(String(init.body)).not.toContain("untrusted-evidence");
+    const chatCall = baseFetch.mock.calls.find((c) => String(c[0]).endsWith("/api/ai/chat")) as [string, RequestInit];
+    expect(chatCall[0]).toBe("https://ai-gateway.uptoskills.com/api/ai/chat");
+    expect(chatCall[1].credentials).toBe("include");
+    expect(String(chatCall[1].body)).not.toContain("untrusted-evidence");
+    expect(installUptoSkillsSecurityFetchGuard).toBeTypeOf("function");
   });
 });

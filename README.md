@@ -3,48 +3,49 @@
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async-009688?logo=fastapi&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
-![OWASP LLM](https://img.shields.io/badge/OWASP-LLM%20%26%20API%20Security-dc2626)
-![Pytest](https://img.shields.io/badge/Pytest-34%2F34%20Passing-16a34a)
-![Vitest](https://img.shields.io/badge/Vitest-2%2F2%20Passing-16a34a)
+![OWASP LLM](https://img.shields.io/badge/OWASP-LLM%20%26%20API%20Top%2010-dc2626)
+![Pytest](https://img.shields.io/badge/Pytest-83%2F83%20Passing-16a34a)
+![Vitest](https://img.shields.io/badge/Vitest-4%2F4%20Passing-16a34a)
+![Prompt Eval](https://img.shields.io/badge/Prompt%20Eval-28%2F28%20Recall%20%7C%200%25%20FPR-16a34a)
 ![Bandit](https://img.shields.io/badge/Bandit%20SAST-0%20High%2FMed-16a34a)
 
-Production-grade, modular cybersecurity layer built for **UptoSkills AI Chatbot & Voice Assistant** (`https://uptoskill-ai-chatbot.vercel.app/`).  
-Enforces deterministic defense-in-depth across authentication reuse, RBAC, IDOR/BOLA isolation, server-side RAG provenance, prompt-injection/Unicode defense, CSRF protection, AI resource quotas, document upload scanning, real-time voice security, and privacy-preserving PII minimization—without modifying unrelated website UI components.
+Production-grade, modular cybersecurity architecture built for **UptoSkills AI Chatbot & Voice Assistant** (`https://uptoskill-ai-chatbot.vercel.app/`).  
+Enforces deterministic, real-time defense-in-depth across website authentication reuse, NIST/OWASP password policy & single-use reset, RBAC, IDOR/BOLA isolation, server-side RAG provenance, continuous prompt-injection defense, CSRF protection, AI quotas, PDF/voice guards, PII minimization, and GDPR/DPDP retention & DSAR compliance — without altering unrelated website UI components.
 
 ---
 
-## Architecture & Security Workflow
+## Visual Architecture & Lifecycle Diagrams
 
-### Defense-in-Depth Architecture
+### 1. Defense-in-Depth Enterprise Security Architecture
 ![UptoSkills AI Security Architecture](docs/images/uptoskills-security-architecture.png)
 
-### End-to-End Request, RAG, Upload & Voice Security Workflow
+### 2. End-to-End Request, RAG, Upload & Voice Security Workflow
 ![UptoSkills AI Security Workflow](docs/images/uptoskills-ai-security-workflow.png)
 
-*(Detailed Mermaid sequence and component diagrams are documented in [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md).)*
+### 3. Production Operations, Auth Lifecycle & Privacy Governance
+![UptoSkills AI Production Ops and Privacy](docs/images/uptoskills-prod-ops-and-privacy.png)
+
+*(Detailed Mermaid sequence and component diagrams are maintained in [`docs/SECURITY_ARCHITECTURE.md`](docs/SECURITY_ARCHITECTURE.md), and the formal retention schedule in [`PRIVACY_AND_RETENTION_POLICY.md`](PRIVACY_AND_RETENTION_POLICY.md).)*
 
 ---
 
-## P0 Security Controls Matrix (`SR-02` – `SR-29`)
+## P0 Security Controls & Enterprise Capabilities
 
-| ID | Requirement | Module | Enforced Control |
+| ID | Capability / Requirement | Modules | Enforced Real-Time Control |
 |---|---|---|---|
-| **SR-02** | **RBAC** | `security/rbac.py` | Explicit server-side `RBAC_MATRIX` for `public`, `user`/`student`, `intern`, `security_auditor`, and `admin` |
+| **SR-02** | **RBAC** | `security/rbac.py` | 5-role server-side `RBAC_MATRIX` (`public`, `user`/`student`, `intern`, `security_auditor`, `admin`) |
 | **SR-03** | **Resource Ownership (IDOR/BOLA)** | `security/auth.py`, `api/conversations.py`, `api/documents.py` | Strict `verify_owner` enforcement (`403`) on chats, messages, uploaded files, and voice sessions |
-| **SR-05** | **RAG Evidence Security** | `security/rag_retriever.py`, `api/ai_gateway.py` | Discards untrusted client-supplied `evidence`; retrieves only server-stored, admin-approved KB chunks |
-| **SR-09** | **Session Security** | `api/ai_gateway.py`, `core/config.py`, `security_sdk/` | `HttpOnly; SameSite=Lax` (`Secure` under HTTPS) cookies; blocks `AUTH_ALLOW_LOCAL_DEV_JWT=true` in production |
-| **SR-10** | **CSRF Protection** | `security/csrf_guard.py` | Trusted `Origin`/`Referer` check + constant-time signed `uts_csrf` / `X-CSRF-Token` validation for cookie calls |
-| **SR-12** | **AI Resource Protection** | `security/rate_limit.py` | Sliding-window RPM limits (`429`), duplicate-prompt spam throttling, max 3 concurrent requests/actor, daily global & per-user token quotas |
-| **SR-18** | **Production Storage** | `security/abuse_guard.py`, `core/config.py` | Redis-backed quarantine & JTI revocation; production startup rejects `SQLite` and `REDIS_ALLOW_MEMORY_FALLBACK=true` |
-| **SR-27** | **Third-Party AI Data Minimization** | `security/data_minimization.py` | Scrubs emails, phones, PAN/Aadhaar, cards, JWTs & API keys before calling Gemini/OpenAI |
+| **SR-05** | **RAG Evidence Security** | `security/rag_retriever.py`, `api/ai_gateway.py`, `security_sdk/` | Strips/ignores client-supplied `evidence`; retrieves only server-stored, admin-approved KB chunks |
+| **SR-09** | **Session & Auth Reuse** | `security/auth.py`, `api/ai_gateway.py`, `core/config.py` | Reuses `/api/auth/me` with Redis short-TTL cache, `HttpOnly; SameSite=Lax` cookies, immediate `jti` revocation, and blocks `AUTH_ALLOW_LOCAL_DEV_JWT=true` in prod |
+| **SR-10** | **CSRF Protection** | `security/csrf_guard.py`, `app/main.py` | Trusted `Origin`/`Referer` check + constant-time signed `uts_csrf` / `X-CSRF-Token` double-submit validation + CORS allowlist |
+| **SR-12** | **AI Resource Protection** | `security/rate_limit.py`, `security/abuse_guard.py` | Sliding-window RPM limits (`429`), duplicate-prompt throttling, max `3` concurrent requests/actor, daily global & per-user token budgets, and 5-strike 15m quarantine |
+| **SR-18** | **Managed Production Storage** | `db/session.py`, `core/redis_client.py`, `core/config.py` | AsyncPG PostgreSQL pooling/SSL + TLS Redis (`rediss://`); production startup forbids SQLite & `REDIS_ALLOW_MEMORY_FALLBACK=true` |
+| **SR-27** | **Third-Party AI Data Minimization** | `security/data_minimization.py`, `services/ai_gateway.py` | Scrubs emails, phones, PAN/Aadhaar, cards & tokens across multi-turn history before Gemini ↔ OpenAI failover |
 | **SR-28** | **Knowledge Base Access** | `api/knowledge_base.py` | Admin-only KB CRUD (`kb:read`, `kb:write`, `kb:delete`); non-admins receive `403 Forbidden` |
-| **SR-29** | **RAG Provenance** | `db/models.py`, `security/rag_retriever.py` | Stores & verifies `doc_id`, `chunk_id`, `source_url`, `content_sha256`, `chunk_sha256`, and `created_by_admin` |
-
-### Additional Defense-in-Depth Layers
-- **Unicode & Prompt Defense (`input_guard.py`, `prompt_defense.py`)**: NFKC normalization, invisible zero-width/bidi stripping, homoglyph folding, SQLi/XSS rejection (`400`), SSRF `https://` allowlisting (`169.254.169.254` / private IP blocking), base64 smuggling detection, and `<untrusted_evidence>` delimiter isolation.
-- **Output Safety & Privacy Logging (`output_safety.py`, `core/logging.py`)**: Redacts leaked keys, JWTs, server paths, and private PII from AI responses and JSON logs; strips unverified URLs.
-- **Document & Voice Guards (`upload_guard.py`, `voice_guard.py`)**: Validates `.pdf`/`.txt`/`.md`, MIME, `%PDF-` magic header, blocks `/JavaScript` / `/OpenAction` PDF exploits, enforces mic consent, 15-min WebSocket JWTs, PCM16 frame bounds, and zero raw audio retention (`RETAIN_RAW_AUDIO=false`).
-- **5-Strike Abuse Quarantine & JTI Revocation (`abuse_guard.py`)**: Auto-blocks repeated offenders for 15 minutes (`429`) and revokes tokens immediately via `POST /api/ai/tokens/revoke`.
+| **SR-29** | **RAG Provenance** | `db/models.py`, `security/rag_retriever.py` | Verifies `doc_id`, `chunk_id`, `source_url`, `content_sha256`, `chunk_sha256`, and `created_by_admin` |
+| **AUTH** | **Password Policy & Single-Use Reset** | `security/password_policy.py`, `api/auth_security.py` | NIST SP 800-63B 12–128 char rules, breached blocklist, `600k` PBKDF2-HMAC-SHA256, 15m HMAC-hashed single-use reset tokens & `UserSessionEpoch` revocation |
+| **PRIV** | **Privacy, Retention & DSAR** | `security/retention.py`, `api/privacy.py` | 90d active / 7d soft-delete / 24h reset TTL purges, zero raw audio retention, plus user DSAR export & erasure (`/api/ai/privacy/my-data`) |
+| **OPS** | **Continuous Prompt Eval & Live Verification** | `scripts/run_prompt_injection_eval.py`, `verify_managed_infra.py`, `verify_prod_deployment.py`, `verify_live_website_e2e.py` | 38-case adversarial/benign corpus (`28/28` attack recall, `0%` FPR) + nightly cron CI + PostgreSQL/Redis deep probes + E2E website check |
 
 ---
 
@@ -64,69 +65,80 @@ Enforces deterministic defense-in-depth across authentication reuse, RBAC, IDOR/
 
 | Endpoint | Method | Auth / RBAC | Purpose |
 |---|---|---|---|
-| `/api/ai/status` | `GET` | Public | Server-side LLM gateway readiness (exposes zero keys) |
-| `/api/ai/session` | `POST` | Public (Rate Limited) | Issues `HttpOnly` `uts_session` cookie + signed `uts_csrf` token |
-| `/api/ai/chat` | `POST` | Public / `ai:interns_os` | Drop-in Vercel-compatible secured chat with server-side RAG provenance |
-| `/api/ai/conversations` | `GET` | Owner | Lists caller-owned conversations only |
-| `/api/ai/conversations/{id}/messages` | `GET` | Owner (`403` IDOR) | Retrieves owner-verified messages |
-| `/api/ai/conversations/{id}` | `DELETE` | Owner + CSRF | Soft-deletes caller's conversation |
-| `/api/ai/documents/upload`, `GET`, `DELETE` | `POST`/`GET`/`DELETE` | `documents:upload_own` + Owner | Scanned `.pdf`/`.txt`/`.md` upload & owner-isolated access |
-| `/api/ai/kb/documents` | `GET`/`POST`/`DELETE` | `kb:read` / `kb:write` / `kb:delete` | Admin-only Knowledge Base governance with SHA-256 provenance |
-| `/api/ai/voice/token`, `/turn`, `/ws/{id}` | `POST` / `WS` | `voice:use` + Consent | Short-lived voice tokens, PCM16 validation & zero raw audio retention |
-| `/api/ai/tokens/revoke` | `POST` | Token holder | Immediate server-side JWT `jti` revocation |
-| `/api/ai/security/events`, `/metrics` | `GET` | `security:read` | Admin/auditor security event trail & Prometheus metrics |
-| `/api/ai/health` | `GET` | Public | Liveness & database connectivity probe |
+| `/api/ai/status` | `GET` | Public | Live Gemini/OpenAI gateway readiness (zero keys exposed) |
+| `/api/ai/health` | `GET` | Public | Fast DB + Redis readiness probe (`503` if degraded) |
+| `/api/ai/health/deep` | `GET` | `security:read` (Admin/Auditor) | Deep PostgreSQL latency/SSL/dialect & Redis SET/GET/DEL telemetry |
+| `/api/ai/session` | `POST` | Public or Auth Site Caller | Mints `HttpOnly` `uts_session` + signed `uts_csrf` (preserves authenticated callers) |
+| `/api/ai/chat` | `POST` | Public / `ai:interns_os` | Multi-turn PII-minimized Gemini ↔ OpenAI chat with verified server RAG |
+| `/api/ai/auth/password/validate` | `POST` | Public (Rate Limited) | NIST/OWASP password policy strength & breach evaluation |
+| `/api/ai/auth/password-reset/request` | `POST` | Public + CSRF + Rate Limited | Anti-enumeration single-use 15m HMAC reset token issuance |
+| `/api/ai/auth/password-reset/confirm` | `POST` | Public + CSRF | Validates reset token, updates 600k PBKDF2 hash & revokes prior sessions |
+| `/api/ai/privacy/policy` | `GET` | Public | Machine-readable data retention & privacy schedule |
+| `/api/ai/privacy/my-data` | `GET` / `DELETE` | Authenticated Owner | GDPR/DPDP Subject Access Export (DSAR) & permanent self-erasure |
+| `/api/ai/privacy/retention/enforce` | `POST` | `security:read` + CSRF | Executes (or dry-runs) automated TTL purges across aged tables |
+| `/api/ai/conversations*` | `GET` / `DELETE` | Owner + CSRF | Owner-isolated conversation history & soft delete (`403` IDOR block) |
+| `/api/ai/documents/*` | `POST` / `GET` / `DELETE` | `documents:upload_own` + Owner | Scanned `%PDF-`/`.txt`/`.md` uploads (blocks `/JavaScript`) |
+| `/api/ai/kb/documents` | `GET` / `POST` / `DELETE` | `kb:read` / `kb:write` / `kb:delete` | Admin-only KB management with SHA-256 provenance |
+| `/api/ai/voice/*` | `POST` / `WS` | `voice:use` + Mic Consent | 15m WebSocket JWTs, PCM16 validation & zero raw audio retention |
+| `/api/ai/tokens/revoke` | `POST` | Token holder | Immediate Redis `jti` token revocation |
+| `/api/ai/security/events`, `/metrics` | `GET` | `security:read` | Masked security event audit trail & Prometheus telemetry |
 
 ---
 
-## Repository Structure
+## Frontend Integration (`security_sdk/`)
 
-```text
-├── .github/workflows/security-ci.yml   # Ruff, Pytest, Bandit, pip-audit, Vitest, Gitleaks & Trivy CI
-├── Dockerfile & .dockerignore          # Non-root Python 3.12 multi-stage container build
-├── docker-compose.yml                  # PostgreSQL 16 + Redis 7 + Security Gateway + Nginx edge
-├── infra/nginx.conf                    # Reverse proxy, security headers, 11MB body cap & edge rate limit
-├── docs/
-│   ├── SECURITY_ARCHITECTURE.md        # Sequence diagrams & threat-control deep dive
-│   └── images/                         # Architecture & Security Workflow PNG + SVG diagrams
-├── security_backend/                   # Modular FastAPI Security Gateway & 34 automated security tests
-├── security_sdk/                       # Lightweight TypeScript client SDK & Vitest tests
-├── .env.example                        # Safe configuration template (never commit real secrets)
-├── README.md
-└── SECURITY_AUDIT_REPORT.md            # Evidence-based audit report, test results & deployment guide
+Install/import `@uptoskills/ai-security-sdk` in the Vercel Vite/React frontend (`src/main.tsx`):
+
+```ts
+import { bootstrapUptoSkillsSecurity } from "@uptoskills/ai-security-sdk";
+
+// Automatically routes /api/ai/* to the HTTPS security gateway, strips client RAG evidence,
+// enforces HttpOnly cookies (credentials: "include"), and manages X-CSRF-Token headers.
+export const securityHandle = await bootstrapUptoSkillsSecurity({
+  gatewayBaseUrl: import.meta.env.VITE_AI_GATEWAY_URL,
+  getAuthToken: () => null, // Prefer HttpOnly cookies; optionally return Bearer JWT if used
+});
 ```
 
 ---
 
-## Local Verification & Deployment
+## Verification, Testing & Production Rollout
 
-### 1. Run Backend Security Suite & Scanners
+### 1. Run Full Backend Security Suite, Prompt-Injection Eval & Scanners
 ```powershell
 cd security_backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pytest -v --cov=app
-.\.venv\Scripts\python.exe -m ruff check app tests
-.\.venv\Scripts\python.exe -m bandit -r app -ll
+.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe scripts\run_prompt_injection_eval.py --fail-below 1.0 --max-fpr 0.0
+.\.venv\Scripts\ruff.exe check app tests scripts
+.\.venv\Scripts\bandit.exe -r app -ll
 .\.venv\Scripts\pip-audit.exe -r requirements.txt
 ```
 
-### 2. Run Client Security SDK Tests & Audit
+### 2. Run Client SDK Tests, TypeScript Build & Audit
 ```powershell
 cd security_sdk
-npm install
-npm test
-npm run build
-npm audit
+npm install && npm test && npm run build && npm audit
 ```
 
-### 3. Production Container Stack
+### 3. Verify Managed PostgreSQL + Redis, Production Config & Website E2E
+```powershell
+cd security_backend
+# Local smoke verification (ASGITransport + live Vercel frontend availability probe):
+.\.venv\Scripts\python.exe scripts\verify_managed_infra.py
+.\.venv\Scripts\python.exe scripts\verify_live_website_e2e.py --local-app
+
+# Live production verification once deployed behind HTTPS with managed PostgreSQL & Redis:
+.\.venv\Scripts\python.exe scripts\verify_managed_infra.py --strict-prod
+.\.venv\Scripts\python.exe scripts\verify_prod_deployment.py --check-prod-config --gateway-url https://your-gateway.example.com
+.\.venv\Scripts\python.exe scripts\verify_live_website_e2e.py --website-url https://uptoskill-ai-chatbot.vercel.app --gateway-url https://your-gateway.example.com
+```
+
+### 4. Production Docker Stack
 ```bash
-cp .env.example .env
-# Set APP_ENV=production, REQUIRE_HTTPS=true, strong 32+ char GATEWAY_SIGNING_SECRET,
-# AUTH_ALLOW_LOCAL_DEV_JWT=false, REDIS_ALLOW_MEMORY_FALLBACK=false, PostgreSQL/Redis URLs,
-# and server-side GEMINI_API_KEY / OPENAI_API_KEY
+cp .env.production.example .env.production
+# Fill strong random secrets (GATEWAY_SIGNING_SECRET, FIELD_ENCRYPTION_KEY), managed POSTGRES/REDIS credentials,
+# ALLOWED_ORIGINS=https://uptoskill-ai-chatbot.vercel.app, and server-side GEMINI_API_KEY / OPENAI_API_KEY
 docker compose up --build -d
 ```
 
-See [`SECURITY_AUDIT_REPORT.md`](SECURITY_AUDIT_REPORT.md) for verified scan metrics, remaining risks, and rollout instructions.
+See [`SECURITY_AUDIT_REPORT.md`](SECURITY_AUDIT_REPORT.md) and [`PRIVACY_AND_RETENTION_POLICY.md`](PRIVACY_AND_RETENTION_POLICY.md) for audited metrics, architecture proof, and remaining deployment steps.
