@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.security.auth import hash_value
 from app.security.csrf_guard import enforce_csrf_for_cookie_auth
+from app.security.input_guard import detect_sqli_or_xss
 from app.security.password_policy import (
     confirm_password_reset,
     initiate_password_reset,
@@ -53,6 +54,9 @@ async def request_password_reset(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     enforce_csrf_for_cookie_auth(request)
+    bad, _ = detect_sqli_or_xss(body.email)
+    if bad:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid email input")
     settings = get_settings()
     ip_h = hash_value(request.client.host if request.client else "unknown")[:24]
     raw_token = await initiate_password_reset(db, email=body.email, request_ip_hash=ip_h)

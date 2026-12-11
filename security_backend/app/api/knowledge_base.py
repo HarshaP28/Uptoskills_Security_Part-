@@ -16,7 +16,7 @@ from app.db.models import KnowledgeChunk, KnowledgeDocument, SecurityEvent
 from app.db.session import get_db
 from app.security.auth import CallerIdentity, hash_value
 from app.security.csrf_guard import enforce_csrf_for_cookie_auth
-from app.security.input_guard import sanitize_user_text, validate_safe_external_url
+from app.security.input_guard import detect_sqli_or_xss, sanitize_user_text, validate_safe_external_url
 from app.security.prompt_defense import detect_prompt_injection
 from app.security.rag_retriever import sha256_str, split_into_verified_chunks
 from app.security.rbac import require_permission
@@ -74,6 +74,10 @@ async def create_kb_document(
 
     clean_title = sanitize_user_text(body.title, max_len=300)
     clean_content = sanitize_user_text(body.content, max_len=100_000)
+    bad_title, t_reason = detect_sqli_or_xss(body.title)
+    bad_body, b_reason = detect_sqli_or_xss(body.content)
+    if bad_title or bad_body:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsafe KB input: {t_reason or b_reason}")
     inj, reason = detect_prompt_injection(clean_content)
     if inj:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsafe KB content: {reason}")

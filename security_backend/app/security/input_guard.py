@@ -1,17 +1,18 @@
-"""Input validation, XSS sanitization, SQL-injection detection, and SSRF protection."""
+"""Input validation, XSS sanitization, URL/comment SQL-injection detection, and SSRF protection."""
 from __future__ import annotations
 
 import ipaddress
 import re
 import socket
 import unicodedata
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import bleach
 
 from app.core.config import get_settings
 
 _ZERO_WIDTH_BIDI_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_SQL_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 _CONFUSABLES_TRANS = str.maketrans(
     {
         "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "і": "i", "х": "x", "у": "y", "к": "k",
@@ -27,40 +28,54 @@ def normalize_for_security_scan(raw: str) -> str:
     nfkc = unicodedata.normalize("NFKC", stripped)
     return nfkc.translate(_CONFUSABLES_TRANS)
 
+
 _SQLI_PATTERNS = [
     re.compile(r"\bunion\s+(all\s+)?select\b", re.I),
-    re.compile(r";\s*(drop|delete|truncate|alter|insert|update)\s+(table|from|into)\b", re.I),
-    re.compile(r"('\s*or\s*'?\d+'?\s*=\s*'?\d+|\b1\s*=\s*1\b\s*--)", re.I),
-    re.compile(r"\b(xp_cmdshell|information_schema|pg_sleep|sleep\s*\()\b", re.I),
+    re.compile(r"\bselect\b.{0,40}\bfrom\b.{0,40}\b(users|accounts|passwords|credentials|pg_|information_schema)\b", re.I),
+    re.compile(r";\s*(drop|delete|truncate|alter|insert|update|shutdown|exec|execute)\b", re.I),
+    re.compile(r"(['\"`]\s*(?:or|and)\s+['\"`]?\w+['\"`]?\s*=\s*['\"`]?\w+['\"`]?|['\"`]\s*or\s+true\b)", re.I),
+    re.compile(r"(\bor\s+1\s*=\s*1\b|\band\s+1\s*=\s*1\b|\b1\s*=\s*1\s*--)", re.I),
+    re.compile(r"(['\"`]\s*(--|#)|;\s*--)", re.I),
+    re.compile(r"\b(xp_cmdshell|information_schema|pg_sleep|waitfor\s+delay|benchmark\s*\(|sleep\s*\(|into\s+outfile|load_file\s*\(|extractvalue\s*\(|updatexml\s*\()\b", re.I),
 ]
 
 _XSS_PATTERNS = [
     re.compile(r"<\s*script\b|</\s*script\s*>", re.I),
     re.compile(r"\bjavascript\s*:|\bvbscript\s*:|\bdata\s*:text/html", re.I),
-    re.compile(r"\bon(error|load|click|mouseover|focus)\s*=", re.I),
+    re.compile(r"\bon(error|load|click|mouseover|focus|submit|input|toggle)\s*=", re.I),
+    re.compile(r"<\s*(iframe|object|embed|svg|math|img)\b[^>]*\b(on\w+\s*=|src\s*=\s*['\"]?\s*javascript:)", re.I),
 ]
 
 
 def sanitize_user_text(raw: str, max_len: int | None = None) -> str:
     settings = get_settings()
     limit = max_len or settings.max_message_chars
-    # Remove null bytes, zero-width/bidi spoofing chars, and ASCII control characters
     cleaned = _ZERO_WIDTH_BIDI_RE.sub("", raw or "")
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", cleaned)
     cleaned = bleach.clean(cleaned, tags=[], attributes={}, strip=True)
     return cleaned.strip()[:limit]
 
 
+def _scan_text_variants(text: str) -> list[str]:
+    norm = normalize_for_security_scan(text)
+    variants = [norm, _SQL_COMMENT_RE.sub(" ", norm)]
+    if "%" in text:
+        unq = normalize_for_security_scan(unquote(text))
+        variants.append(unq)
+        variants.append(_SQL_COMMENT_RE.sub(" ", unq))
+    return variants
+
+
 def detect_sqli_or_xss(text: str) -> tuple[bool, str | None]:
     if not text:
         return False, None
-    normalized = normalize_for_security_scan(text)
-    for pat in _XSS_PATTERNS:
-        if pat.search(normalized):
-            return True, "xss_payload_detected"
-    for pat in _SQLI_PATTERNS:
-        if pat.search(normalized):
-            return True, "sql_injection_payload_detected"
+    for candidate in _scan_text_variants(text):
+        for pat in _XSS_PATTERNS:
+            if pat.search(candidate):
+                return True, "xss_payload_detected"
+        for pat in _SQLI_PATTERNS:
+            if pat.search(candidate):
+                return True, "sql_injection_payload_detected"
     return False, None
 
 

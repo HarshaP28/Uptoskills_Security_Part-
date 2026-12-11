@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     app_version: str = "1.0.0"
 
     require_https: bool = False
+    log_file_path: str = "logs/security_gateway.jsonl"
     allowed_origins: str = (
         "https://uptoskill-ai-chatbot.vercel.app,https://uptoskills.com,"
         "http://localhost:5173,http://127.0.0.1:5173"
@@ -111,8 +112,9 @@ class Settings(BaseSettings):
             self.database_url = self.database_url.replace("?sslmode=require", "").replace("&sslmode=require", "")
 
         if self.app_env == "production":
-            if "dev-only-change-me" in self.gateway_signing_secret:
-                raise ValueError("GATEWAY_SIGNING_SECRET must be changed from dev default in production")
+            lowered_secret = self.gateway_signing_secret.lower()
+            if any(p in lowered_secret for p in ("dev-only-change-me", "replace-with-", "change-this-", "change_me")):
+                raise ValueError("GATEWAY_SIGNING_SECRET must be changed from template placeholder in production")
             if not self.require_https:
                 raise ValueError("REQUIRE_HTTPS must be true in production")
             if self.auth_allow_local_dev_jwt:

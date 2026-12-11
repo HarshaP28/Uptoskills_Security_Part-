@@ -4,7 +4,7 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async-009688?logo=fastapi&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
 ![OWASP LLM](https://img.shields.io/badge/OWASP-LLM%20%26%20API%20Top%2010-dc2626)
-![Pytest](https://img.shields.io/badge/Pytest-85%2F85%20Passing-16a34a)
+![Pytest](https://img.shields.io/badge/Pytest-97%2F97%20Passing-16a34a)
 ![Vitest](https://img.shields.io/badge/Vitest-5%2F5%20Passing-16a34a)
 ![Prompt Eval](https://img.shields.io/badge/Prompt%20Eval-28%2F28%20Recall%20%7C%200%25%20FPR-16a34a)
 ![Bandit](https://img.shields.io/badge/Bandit%20SAST-0%20High%2FMed-16a34a)
@@ -46,6 +46,12 @@ Enforces deterministic, real-time defense-in-depth across website authentication
 | **AUTH** | **Password Policy & Single-Use Reset** | `security/password_policy.py`, `api/auth_security.py` | NIST SP 800-63B 12–128 char rules, breached blocklist, `600k` PBKDF2-HMAC-SHA256, 15m HMAC-hashed single-use reset tokens & `UserSessionEpoch` revocation |
 | **PRIV** | **Privacy, Retention & DSAR** | `security/retention.py`, `api/privacy.py` | 90d active / 7d soft-delete / 24h reset TTL purges, zero raw audio retention, plus user DSAR export & erasure (`/api/ai/privacy/my-data`) |
 | **OPS** | **Continuous Prompt Eval & Live Verification** | `scripts/run_prompt_injection_eval.py`, `verify_managed_infra.py`, `verify_prod_deployment.py`, `verify_live_website_e2e.py` | 38-case adversarial/benign corpus (`28/28` attack recall, `0%` FPR) + nightly cron CI + PostgreSQL/Redis deep probes + E2E website check |
+
+### Hardened Defense-in-Depth Controls
+- **SQLi, Unicode & Prompt Defense (`input_guard.py`, `prompt_defense.py`)**: NFKC normalization, zero-width/bidi stripping, homoglyph folding, URL/comment-stripped SQLi/XSS blocking (`400` across multi-turn chat, URL query params, KB inputs & auth email), SSRF `https://` allowlisting, base64/URL/hex smuggling detection, and `<untrusted_evidence>` isolation.
+- **Security Headers & Production HTTPS (`main.py`, `infra/nginx.conf`)**: Every HTTP response (including `400`/`403`/`500`) enforces `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `CSP`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `Cache-Control: no-store`, and `Strict-Transport-Security`; `REQUIRE_HTTPS=true` validates multi-hop `X-Forwarded-Proto`/`CF-Visitor` while allowing loopback `/api/ai/health` container probes.
+- **Persistent Privacy-Safe Logging (`core/logging.py`, `docker-compose.yml`)**: Emits redacted JSON logs simultaneously to stdout and a rotating JSONL disk log (`LOG_FILE_PATH`, 10 MB × 10 files on the `security_logs` Docker volume) alongside PostgreSQL `security_events` persistence.
+- **Password Policy & Single-Use Reset (`password_policy.py`)**: Enforces 12–128 chars, character complexity, >= 6 distinct chars, whitespace guards, l33tspeak breached-stem detection, current-password reuse rejection, `600k` PBKDF2-HMAC-SHA256 hashing, and immediate session-epoch revocation (`UserSessionEpoch`).
 
 ---
 

@@ -60,6 +60,9 @@ services:
       LLM_PRIMARY_PROVIDER: ${LLM_PRIMARY_PROVIDER:-gemini}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LOG_FILE_PATH: /app/logs/security_gateway.jsonl
+    volumes:
+      - security_logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -87,3 +90,4 @@ services:
 volumes:
   pg_security_data:
   redis_security_data:
+  security_logs:

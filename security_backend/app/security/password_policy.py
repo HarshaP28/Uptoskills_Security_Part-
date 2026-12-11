@@ -1,9 +1,9 @@
 """
 Industry-Standard Password Policy & Secure Password Reset (NIST SP 800-63B / OWASP ASVS).
-- 12–128 char range, complexity checks, sequential/repeat guards, & breached-password blocklist
+- 12–128 char range, complexity checks, min 6 unique chars, whitespace guard, sequential/repeat guards
+- L33tspeak-normalized breached-password stem blocklist & current-password reuse prevention
 - OWASP-grade PBKDF2-HMAC-SHA256 (600,000 iterations) with 16-byte CSPRNG salt
 - Anti-enumeration single-use 15m password reset tokens (HMAC-SHA256 hashed at rest)
-- Revokes all prior user sessions immediately upon reset completion
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from app.security.abuse_guard import abuse_store
 from app.security.auth import auth_cache, hash_value
 
 _PBKDF2_ITERATIONS = 600_000
+_MIN_UNIQUE_CHARS = 6
 _COMMON_BREACHED_PASSWORDS = frozenset(
     {
         "password",
@@ -42,6 +43,22 @@ _COMMON_BREACHED_PASSWORDS = frozenset(
         "iloveyou1234",
     }
 )
+_BREACHED_STEMS = (
+    "password",
+    "passw0rd",
+    "qwerty",
+    "letmein",
+    "welcome",
+    "admin123",
+    "iloveyou",
+    "changeme",
+    "123456",
+    "uptoskills123",
+    "uptoskills@123",
+    "uptoskills2025",
+    "uptoskills2026",
+)
+_L33T_TRANS = str.maketrans({"@": "a", "0": "o", "1": "i", "3": "e", "$": "s", "!": "i"})
 _SEQUENTIAL_RE = re.compile(r"(0123|1234|2345|3456|4567|5678|6789|abcd|bcde|cdef|qwer|asdf|zxcv)", re.I)
 _REPEATED_CHAR_RE = re.compile(r"(.)\1{3,}")
 
@@ -61,15 +78,19 @@ def validate_password_policy(
     settings = get_settings()
     violations: list[str] = []
 
-    if not password or len(password) < settings.password_min_length:
+    if password != password.strip():
+        violations.append("Password must not start or end with whitespace.")
+
+    trimmed = password.strip()
+    if not trimmed or len(trimmed) < settings.password_min_length:
         violations.append(f"Password must be at least {settings.password_min_length} characters long.")
     if len(password) > settings.password_max_length:
         violations.append(f"Password must not exceed {settings.password_max_length} characters.")
 
-    has_upper = any(c.isupper() for c in password)
-    has_lower = any(c.islower() for c in password)
-    has_digit = any(c.isdigit() for c in password)
-    has_symbol = any(not c.isalnum() and not c.isspace() for c in password)
+    has_upper = any(c.isupper() for c in trimmed)
+    has_lower = any(c.islower() for c in trimmed)
+    has_digit = any(c.isdigit() for c in trimmed)
+    has_symbol = any(not c.isalnum() and not c.isspace() for c in trimmed)
 
     if not has_upper:
         violations.append("Include at least one uppercase letter.")
@@ -80,14 +101,22 @@ def validate_password_policy(
     if not has_symbol:
         violations.append("Include at least one special character (e.g. !@#$%^&*).")
 
-    lower_pw = password.strip().lower()
-    if lower_pw in _COMMON_BREACHED_PASSWORDS or any(b in lower_pw for b in ("password123", "uptoskills123")):
+    if len(set(trimmed)) < _MIN_UNIQUE_CHARS:
+        violations.append(f"Use at least {_MIN_UNIQUE_CHARS} distinct characters.")
+
+    lower_pw = trimmed.lower()
+    unleeted_pw = lower_pw.translate(_L33T_TRANS)
+    if (
+        lower_pw in _COMMON_BREACHED_PASSWORDS
+        or unleeted_pw in _COMMON_BREACHED_PASSWORDS
+        or any(stem in lower_pw or stem in unleeted_pw for stem in _BREACHED_STEMS)
+    ):
         violations.append("Password matches a commonly breached or predictable password.")
 
-    if _REPEATED_CHAR_RE.search(password):
+    if _REPEATED_CHAR_RE.search(trimmed):
         violations.append("Avoid repeating the same character 4 or more times in a row.")
 
-    if _SEQUENTIAL_RE.search(password):
+    if _SEQUENTIAL_RE.search(trimmed):
         violations.append("Avoid obvious sequential keyboard or numeric patterns.")
 
     if email_or_username:
@@ -96,9 +125,9 @@ def validate_password_policy(
         if len(local_part) >= 4 and local_part in lower_pw:
             violations.append("Password must not contain your email address or username.")
 
-    checks_passed = 6 - min(6, len(violations))
-    length_bonus = 20 if len(password) >= 16 else (10 if len(password) >= 12 else 0)
-    score = max(0, min(100, int((checks_passed / 6) * 80) + length_bonus - (len(violations) * 10)))
+    checks_passed = 8 - min(8, len(violations))
+    length_bonus = 20 if len(trimmed) >= 16 else (10 if len(trimmed) >= 12 else 0)
+    score = max(0, min(100, int((checks_passed / 8) * 80) + length_bonus - (len(violations) * 10)))
     return PasswordValidationResult(valid=len(violations) == 0, score=score, violations=violations)
 
 
@@ -131,16 +160,12 @@ async def initiate_password_reset(
     email: str,
     request_ip_hash: str,
 ) -> str | None:
-    """
-    Create a single-use 15m HMAC-hashed reset token and invalidate older active tokens.
-    Returns the raw token ONLY for internal delivery/non-production testing hooks.
-    """
+    """Create single-use 15m HMAC-hashed reset token and invalidate older active tokens."""
     settings = get_settings()
     normalized_email = email.strip().lower()
     account_h = hash_value(f"acct:{normalized_email}")
     now = datetime.now(timezone.utc)
 
-    # Invalidate prior unused reset tokens for the same account
     await db.execute(
         update(PasswordResetToken)
         .where(
@@ -173,7 +198,6 @@ async def initiate_password_reset(
     )
     await db.commit()
 
-    # Optional outbound delivery webhook for live production mailers
     if settings.password_reset_webhook_url and settings.password_reset_webhook_url.startswith("https://"):
         try:
             async with httpx.AsyncClient(timeout=4.0) as client:
@@ -199,7 +223,7 @@ async def confirm_password_reset(
     request_ip_hash: str,
     email_hint: str | None = None,
 ) -> tuple[bool, str, list[str]]:
-    """Verify single-use reset token, enforce password policy, update hash & revoke prior sessions."""
+    """Verify reset token, enforce policy + no password reuse, update hash & revoke sessions."""
     policy = validate_password_policy(new_password, email_or_username=email_hint)
     if not policy.valid:
         return False, "Password does not meet security policy requirements.", policy.violations
@@ -222,11 +246,16 @@ async def confirm_password_reset(
         await db.commit()
         return False, "Password reset token locked after excessive verification attempts.", []
 
+    cred = await db.get(PasswordCredential, record.account_hash)
+    if cred and verify_password(new_password, cred.password_hash):
+        return False, "New password must differ from your previously set password.", [
+            "Cannot reuse your current password."
+        ]
+
     record.used_at = now
     record.attempt_count += 1
     encoded_pw = hash_password(new_password)
 
-    cred = await db.get(PasswordCredential, record.account_hash)
     if cred:
         cred.password_hash = encoded_pw
     else:

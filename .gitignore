@@ -23,4 +23,6 @@ coverage/
 
 # Logs & Temp
 *.log
+*.jsonl
+logs/
 tmp/
