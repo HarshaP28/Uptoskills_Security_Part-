@@ -92,7 +92,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build Docker image
-        run: docker build -t uptoskills-security-gateway:ci .
+        run: |
+          docker build -t uptoskills-security-gateway:ci .
+          docker run --rm --entrypoint sh uptoskills-security-gateway:ci -c "find /usr /etc /var /opt /app -iname '*setuptools*' 2>/dev/null | head -n 50"
       - name: Trivy Container Vulnerability Scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
