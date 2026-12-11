@@ -15,6 +15,11 @@ RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels \
     && rm -rf /usr/local/lib/python3.12/ensurepip/_bundled /usr/local/lib/python3.12/site-packages/setuptools-70*
 COPY security_backend/ .
 RUN mkdir -p /app/logs && chown -R appuser:appgroup /app
+
+FROM scratch
+COPY --from=runtime / /
+ENV PATH="/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+WORKDIR /app
 USER appuser
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ai/health')"
