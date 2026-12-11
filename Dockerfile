@@ -1,16 +1,18 @@
 FROM python:3.12-slim AS builder
 WORKDIR /build
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/* \
+    && python -m pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1" wheel
 COPY security_backend/requirements.txt .
 RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
 
 FROM python:3.12-slim AS runtime
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
-    && python -m pip install --no-cache-dir --upgrade "setuptools>=78.1.1" \
     && addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 WORKDIR /app
 COPY --from=builder /wheels /wheels
-RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels
+RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels \
+    && python -m pip install --no-cache-dir --upgrade "setuptools>=78.1.1" \
+    && rm -rf /usr/local/lib/python3.12/site-packages/setuptools-70*
 COPY security_backend/ .
 RUN mkdir -p /app/logs && chown -R appuser:appgroup /app
 USER appuser
