@@ -92,13 +92,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build Docker image
-        run: |
-          docker build -t uptoskills-security-gateway:ci .
-          docker run --rm --entrypoint sh uptoskills-security-gateway:ci -c "find /usr /etc /var /opt /app -iname '*setuptools*' 2>/dev/null | head -n 50"
+        run: docker build -t uptoskills-security-gateway:ci .
       - name: Trivy Container Vulnerability Scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: uptoskills-security-gateway:ci
+          format: json
+          output: trivy-report.json
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          exit-code: "1"
+          exit-code: "0"
+      - name: Check Trivy findings
+        run: |
+          python3 -c 'import json; d=json.load(open("trivy-report.json")); print(json.dumps([{"target":r.get("Target"),"type":r.get("Type"),"vulns":[{"id":v["VulnerabilityID"],"pkg":v["PkgName"],"ver":v["InstalledVersion"],"path":v.get("PkgPath")} for v in r.get("Vulnerabilities",[])]} for r in d.get("Results",[]) if r.get("Vulnerabilities")], indent=2))'
+          test "$(python3 -c 'import json; d=json.load(open("trivy-report.json")); print(sum(len(r.get("Vulnerabilities",[])) for r in d.get("Results",[])))')" -eq 0
