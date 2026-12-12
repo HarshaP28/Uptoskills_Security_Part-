@@ -161,3 +161,18 @@ class UserSessionEpoch(Base):
     account_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     revoked_before: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class InternAccount(Base):
+    """Verified UptoSkills account directory requiring email username + USINT intern code."""
+
+    __tablename__ = "intern_accounts"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    intern_code_digest: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    intern_code_hash: Mapped[str] = mapped_column(String(256))
+    role: Mapped[str] = mapped_column(String(32), default="intern")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

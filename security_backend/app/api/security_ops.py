@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 
 # pyrefly: ignore[missing-import]
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 # pyrefly: ignore[missing-import]
@@ -104,22 +104,33 @@ async def metrics() -> Response:
 
 @router.post("/tokens/revoke")
 async def revoke_current_token(
+    request: Request,
     authorization: str | None = Header(default=None),
     x_session_token: str | None = Header(default=None, alias="X-Session-Token"),
 ) -> dict[str, str]:
     raw = ""
-    expected_type = "public_session"
+    expected_types = ("public_session",)
     if authorization and authorization.lower().startswith("bearer "):
         raw = authorization.split(" ", 1)[1].strip()
-        expected_type = "website_user"
+        expected_types = ("website_user", "intern_gateway_user")
     elif x_session_token:
         raw = x_session_token
+        expected_types = ("public_session",)
+    elif request.cookies.get("uts_auth"):
+        raw = str(request.cookies.get("uts_auth"))
+        expected_types = ("intern_gateway_user",)
+    elif request.cookies.get("uts_session"):
+        raw = str(request.cookies.get("uts_session"))
+        expected_types = ("public_session",)
+
     if raw:
-        try:
-            payload = await verify_scoped_token(raw, expected_type=expected_type)
-            await abuse_store.revoke_jti(str(payload.get("jti", "")))
-        except Exception:  # noqa: BLE001
-            pass
+        for exp_type in expected_types:
+            try:
+                payload = await verify_scoped_token(raw, expected_type=exp_type)
+                await abuse_store.revoke_jti(str(payload.get("jti", "")))
+                break
+            except Exception:  # noqa: BLE001
+                continue
     return {"status": "revoked"}
 
 

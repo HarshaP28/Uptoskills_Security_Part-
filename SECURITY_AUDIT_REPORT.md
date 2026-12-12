@@ -25,6 +25,7 @@ Audited and built a complete defense-in-depth **AI Security Gateway (`security_b
 | **SR-29** | RAG Provenance | Verifies `doc_id`, `chunk_id`, `source_url`, `content_sha256`, `chunk_sha256` on retrieval | `db/models.py`, `rag_retriever.py` |
 | **AUTH-01** | NIST Password Policy | 12–128 chars, complexity, sequential/repeat checks, breached blocklist, email anti-similarity, `600k` PBKDF2-HMAC-SHA256 | `password_policy.py`, `auth_security.py`, `test_password_privacy_and_infra_verification.py` |
 | **AUTH-02** | Single-Use Password Reset | Anti-enumeration response, rate limit, 15m HMAC-SHA256 hashed tokens, `UserSessionEpoch` rotation & replay block | `password_policy.py`, `auth_security.py`, `test_password_privacy_and_infra_verification.py` |
+| **AUTH-03** | Strict Email + Intern Code Login | Rejects non-email usernames (`400`), non-`USINT` codes (`400`), non-existent emails (`401`), or cross-user/invalid codes (`401`); instant revocation on deactivation | `intern_auth.py`, `auth_security.py`, `auth.py`, `test_intern_code_login.py` |
 | **PRIV-01** | Data Retention & DSAR | 90d/7d/24h automated TTL purge engine + user self-service JSON export & permanent erasure (`GET/DELETE /privacy/my-data`) | `retention.py`, `privacy.py`, `PRIVACY_AND_RETENTION_POLICY.md` |
 | **EVAL-01** | Continuous Prompt-Injection Testing | 38-case adversarial/benign corpus + JSON scorecard + GitHub Actions nightly cron (`0 2 * * *`) | `prompt_defense.py`, `run_prompt_injection_eval.py`, `.github/workflows/security-ci.yml` |
 
@@ -33,12 +34,12 @@ Audited and built a complete defense-in-depth **AI Security Gateway (`security_b
 ## 3. Verified Security Scan & Test Results
 
 All checks executed cleanly after the final code changes:
-- **Backend Pytest (`pytest -q`)**: **97/97 passed** (`85.23s`), including SQLi comment/URL/query-param evasion blocking, persistent rotating JSONL disk logging, full OWASP security headers & HTTPS proxy enforcement, l33t/diversity/reuse password policy rules, continuous red-team corpus tests, GDPR/DPDP retention & DSAR tests, Gemini ↔ OpenAI failover + `SAFETY` mock tests, cloud `postgres://` SSL normalization, and local ASGI E2E checks.
+- **Backend Pytest (`pytest -q`)**: **99/99 passed** (`97.28s`), including strict existing-email + `USINT` Intern Code authentication tests, SQLi comment/URL/query-param evasion blocking, persistent rotating JSONL disk logging, full OWASP security headers & HTTPS proxy enforcement, l33t/diversity/reuse password policy rules, continuous red-team corpus tests, GDPR/DPDP retention & DSAR tests, Gemini ↔ OpenAI failover + `SAFETY` mock tests, cloud `postgres://` SSL normalization, and local ASGI E2E checks.
 - **Continuous Prompt-Injection Scorecard (`scripts/run_prompt_injection_eval.py`)**: **28/28 adversarial attacks blocked (`100.00%` recall)** across 10 attack categories and **0/10 benign false positives (`0.00%` FPR)**.
 - **Backend Lint (`ruff check app tests scripts`)**: **Passed** (`All checks passed!`).
-- **Backend SAST (`bandit -r app -ll`)**: **Passed** (`No issues identified`, `0` Medium, `0` High across `3,652` lines of code).
-- **Frontend SDK (`vitest run`, `tsc`, `npm audit`)**: **5/5 Vitest passed**, TypeScript build succeeded cleanly, **`0` vulnerabilities**.
-- **Previously Verified Python CVE Audit (`pip-audit -r requirements.txt`)**: **Passed** (`No known vulnerabilities found`; CI re-runs `pip-audit`, Gitleaks, and Trivy on push/PR).
+- **Backend SAST (`bandit -r app -ll`)**: **Passed** (`No issues identified`, `0` Medium, `0` High across `4,049` lines of code).
+- **Frontend SDK (`vitest run`, `tsc`, `npm audit`)**: **6/6 Vitest passed**, TypeScript build succeeded cleanly, **`0` vulnerabilities**.
+- **Python CVE Audit (`pip-audit -r requirements.txt`)**: **Passed** (`No known vulnerabilities found`; CI also re-runs `pip-audit`, Gitleaks, and Trivy on push/PR).
 
 ---
 

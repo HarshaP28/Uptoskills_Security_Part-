@@ -58,6 +58,22 @@ const CLIENT_INJECTION_PATTERNS = [
 ];
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const EMAIL_STRICT_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const INTERN_CODE_RE = /^USINT\d{13}$/;
+
+export function isValidEmailAddress(raw: string): boolean {
+  if (!raw || raw !== raw.trim() || raw.length > 254 || raw.includes("..")) {
+    return false;
+  }
+  return EMAIL_STRICT_RE.test(raw);
+}
+
+export function isValidInternCode(raw: string): boolean {
+  if (!raw || raw !== raw.trim()) {
+    return false;
+  }
+  return INTERN_CODE_RE.test(raw);
+}
 
 export function sanitizeClientMessage(raw: string, maxLen = 2000): string {
   return (raw || "")
@@ -361,6 +377,33 @@ export class SecureUptoSkillsAIClient {
     const parsed = new URL(relativeWsPath, this.baseUrl);
     parsed.protocol = parsed.protocol === "http:" ? "ws:" : "wss:";
     return parsed.toString();
+  }
+
+  async loginWithInternCode(
+    params: { username: string; password: string },
+    signal?: AbortSignal
+  ) {
+    if (!isValidEmailAddress(params.username)) {
+      throw new Error("Username must strictly be a valid email address.");
+    }
+    if (!isValidInternCode(params.password)) {
+      throw new Error("Password must strictly match the Intern Code format (e.g. USINT2026150933842).");
+    }
+    const resp = await fetch(`${this.baseUrl}/api/ai/auth/login`, {
+      method: "POST",
+      credentials: "include",
+      headers: this.getAuthHeaders(true),
+      signal,
+      body: JSON.stringify({
+        username: params.username.toLowerCase(),
+        password: params.password,
+      }),
+    });
+    const data = await this.handleResponse<Record<string, unknown>>(resp);
+    if (typeof data.csrf_token === "string" && data.csrf_token) {
+      this.cachedCsrfToken = data.csrf_token;
+    }
+    return data;
   }
 
   async validatePassword(password: string, email?: string, signal?: AbortSignal): Promise<PasswordValidationResponse> {

@@ -4,8 +4,8 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async-009688?logo=fastapi&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
 ![OWASP LLM](https://img.shields.io/badge/OWASP-LLM%20%26%20API%20Top%2010-dc2626)
-![Pytest](https://img.shields.io/badge/Pytest-97%2F97%20Passing-16a34a)
-![Vitest](https://img.shields.io/badge/Vitest-5%2F5%20Passing-16a34a)
+![Pytest](https://img.shields.io/badge/Pytest-99%2F99%20Passing-16a34a)
+![Vitest](https://img.shields.io/badge/Vitest-6%2F6%20Passing-16a34a)
 ![Prompt Eval](https://img.shields.io/badge/Prompt%20Eval-28%2F28%20Recall%20%7C%200%25%20FPR-16a34a)
 ![Bandit](https://img.shields.io/badge/Bandit%20SAST-0%20High%2FMed-16a34a)
 
@@ -43,7 +43,7 @@ Enforces deterministic, real-time defense-in-depth across website authentication
 | **SR-27** | **Third-Party AI Data Minimization** | `security/data_minimization.py`, `services/ai_gateway.py` | Scrubs emails, phones, PAN/Aadhaar, cards & tokens across multi-turn history before Gemini ↔ OpenAI failover |
 | **SR-28** | **Knowledge Base Access** | `api/knowledge_base.py` | Admin-only KB CRUD (`kb:read`, `kb:write`, `kb:delete`); non-admins receive `403 Forbidden` |
 | **SR-29** | **RAG Provenance** | `db/models.py`, `security/rag_retriever.py` | Verifies `doc_id`, `chunk_id`, `source_url`, `content_sha256`, `chunk_sha256`, and `created_by_admin` |
-| **AUTH** | **Password Policy & Single-Use Reset** | `security/password_policy.py`, `api/auth_security.py` | NIST SP 800-63B 12–128 char rules, breached blocklist, `600k` PBKDF2-HMAC-SHA256, 15m HMAC-hashed single-use reset tokens & `UserSessionEpoch` revocation |
+| **AUTH** | **Intern Auth, Password Policy & Reset** | `security/intern_auth.py`, `security/password_policy.py`, `api/auth_security.py` | Strict verified Email + existing `USINT` Intern Code login (`^USINT\d{13}$`, sample `USINT2026150933842`), NIST SP 800-63B policy, `600k` PBKDF2-HMAC-SHA256 & 15m single-use reset tokens |
 | **PRIV** | **Privacy, Retention & DSAR** | `security/retention.py`, `api/privacy.py` | 90d active / 7d soft-delete / 24h reset TTL purges, zero raw audio retention, plus user DSAR export & erasure (`/api/ai/privacy/my-data`) |
 | **OPS** | **Continuous Prompt Eval & Live Verification** | `scripts/run_prompt_injection_eval.py`, `verify_managed_infra.py`, `verify_prod_deployment.py`, `verify_live_website_e2e.py` | 38-case adversarial/benign corpus (`28/28` attack recall, `0%` FPR) + nightly cron CI + PostgreSQL/Redis deep probes + E2E website check |
 
@@ -51,6 +51,7 @@ Enforces deterministic, real-time defense-in-depth across website authentication
 - **SQLi, Unicode & Prompt Defense (`input_guard.py`, `prompt_defense.py`)**: NFKC normalization, zero-width/bidi stripping, homoglyph folding, URL/comment-stripped SQLi/XSS blocking (`400` across multi-turn chat, URL query params, KB inputs & auth email), SSRF `https://` allowlisting, base64/URL/hex smuggling detection, and `<untrusted_evidence>` isolation.
 - **Security Headers & Production HTTPS (`main.py`, `infra/nginx.conf`)**: Every HTTP response (including `400`/`403`/`500`) enforces `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `CSP`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `Cache-Control: no-store`, and `Strict-Transport-Security`; `REQUIRE_HTTPS=true` validates multi-hop `X-Forwarded-Proto`/`CF-Visitor` while allowing loopback `/api/ai/health` container probes.
 - **Persistent Privacy-Safe Logging (`core/logging.py`, `docker-compose.yml`)**: Emits redacted JSON logs simultaneously to stdout and a rotating JSONL disk log (`LOG_FILE_PATH`, 10 MB × 10 files on the `security_logs` Docker volume) alongside PostgreSQL `security_events` persistence.
+- **Strict Email + Intern Code Authentication (`intern_auth.py`, `db/models.py`)**: Enforces valid existing email usernames (`400` malformed / `401` unknown email) paired exclusively with matching active Intern Codes (`INTERN_CODE_REGEX=^USINT\d{13}$`, sample `USINT2026150933842`) hashed with `600k` PBKDF2-HMAC-SHA256; admin deactivation immediately invalidates active gateway tokens.
 - **Password Policy & Single-Use Reset (`password_policy.py`)**: Enforces 12–128 chars, character complexity, >= 6 distinct chars, whitespace guards, l33tspeak breached-stem detection, current-password reuse rejection, `600k` PBKDF2-HMAC-SHA256 hashing, and immediate session-epoch revocation (`UserSessionEpoch`).
 
 ---
@@ -76,6 +77,8 @@ Enforces deterministic, real-time defense-in-depth across website authentication
 | `/api/ai/health/deep` | `GET` | `security:read` (Admin/Auditor) | Deep PostgreSQL latency/SSL/dialect & Redis SET/GET/DEL telemetry |
 | `/api/ai/session` | `POST` | Public or Auth Site Caller | Mints `HttpOnly` `uts_session` + signed `uts_csrf` (preserves authenticated callers) |
 | `/api/ai/chat` | `POST` | Public / `ai:interns_os` | Multi-turn PII-minimized Gemini ↔ OpenAI chat with verified server RAG |
+| `/api/ai/auth/login` | `POST` | Public (Rate Limited) | Strict login requiring active existing email + matching `USINT` Intern Code |
+| `/api/ai/auth/interns` | `GET` / `POST` / `DELETE` | Admin + CSRF | Admin directory for verified intern emails & `USINT` codes (instant token revocation) |
 | `/api/ai/auth/password/validate` | `POST` | Public (Rate Limited) | NIST/OWASP password policy strength & breach evaluation |
 | `/api/ai/auth/password-reset/request` | `POST` | Public + CSRF + Rate Limited | Anti-enumeration single-use 15m HMAC reset token issuance |
 | `/api/ai/auth/password-reset/confirm` | `POST` | Public + CSRF | Validates reset token, updates 600k PBKDF2 hash & revokes prior sessions |

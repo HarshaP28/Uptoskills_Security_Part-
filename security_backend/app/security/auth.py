@@ -30,6 +30,8 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from app.core.config import get_settings
 from app.core.metrics import AUTH_FAILURES_TOTAL
 from app.core.redis_client import ManagedRedisConnector
+from app.db.models import InternAccount
+from app.db.session import get_session_factory
 from app.security.abuse_guard import abuse_store
 
 
@@ -235,6 +237,35 @@ async def _verify_with_existing_website_auth(
         acct_h = hash_value(f"acct:{bearer_acct}")
         if await abuse_store.is_account_revoked_before(acct_h, bearer_iat):
             return None
+
+    # First check first-party verified Intern Code gateway session (Bearer or HttpOnly uts_auth cookie)
+    gw_token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        gw_token = authorization.split(" ", 1)[1].strip()
+    elif cookie_header:
+        for chunk in cookie_header.split(";"):
+            k, _, v = chunk.strip().partition("=")
+            if k == "uts_auth" and v:
+                gw_token = v.strip()
+                break
+
+    if gw_token:
+        try:
+            payload = await verify_scoped_token(gw_token, expected_type="intern_gateway_user")
+            acct_id = str(payload["sub"])
+            async with get_session_factory()() as db:
+                acct = await db.get(InternAccount, UUID(acct_id))
+            if acct is not None and acct.is_active:
+                return CallerIdentity(
+                    user_id=acct_id,
+                    auth_mode="intern_gateway_cookie" if not authorization else "intern_gateway_bearer",
+                    role=normalize_role(acct.role),
+                    is_authenticated=True,
+                    session_hash=hash_value(gw_token),
+                )
+            return None
+        except (jwt.PyJWTError, ValueError):
+            pass
 
     # Optional fast-path: shared JWT secret issued directly by UptoSkills backend
     if settings.uptoskills_shared_jwt_secret and authorization and authorization.lower().startswith("bearer "):

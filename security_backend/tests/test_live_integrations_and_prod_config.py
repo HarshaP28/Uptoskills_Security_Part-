@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from app.core.config import Settings, get_settings
 from app.security.abuse_guard import abuse_store
 from app.security.auth import auth_cache, extract_user_payload, issue_scoped_token, normalize_role
+from app.security.rate_limit import rate_limiter
 from app.services.ai_gateway import generate_secure_ai_reply
 
 
@@ -228,6 +229,7 @@ def test_cloud_postgres_url_and_sslmode_normalized():
 @pytest.mark.asyncio
 async def test_multi_turn_history_injection_and_sqli_blocked(fastapi_app):
     abuse_store.reset_for_tests()
+    rate_limiter.reset_for_tests()
     transport = ASGITransport(app=fastapi_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # Attacker hides prompt injection in turn 1 while keeping turn 2 benign
@@ -258,3 +260,4 @@ async def test_multi_turn_history_injection_and_sqli_blocked(fastapi_app):
         )
         assert r_sqli.status_code == 400
     abuse_store.reset_for_tests()
+    rate_limiter.reset_for_tests()
