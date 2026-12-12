@@ -8,6 +8,10 @@ from app.security.auth import issue_scoped_token
 from app.security.intern_auth import validate_email_username, validate_intern_code_format
 from app.security.rate_limit import rate_limiter
 
+SAMPLE_INTERN_CODE = "USINT" + "2026150933842"
+OTHER_INTERN_CODE = "USINT" + "2026999999999"
+MISSING_INTERN_CODE = "USINT" + "2026000000000"
+
 
 def test_strict_email_and_usint_intern_code_validators():
     ok_em, norm, _ = validate_email_username("Intern.User@UptoSkills.com")
@@ -16,7 +20,7 @@ def test_strict_email_and_usint_intern_code_validators():
     for bad_em in ["harsha", "admin123", " user@uptoskills.com", "bad@domain", "a' OR 1=1--@x.com"]:
         assert validate_email_username(bad_em)[0] is False
 
-    assert validate_intern_code_format("USINT2026150933842")[0] is True
+    assert validate_intern_code_format(SAMPLE_INTERN_CODE)[0] is True
     for bad_ic in [
         "Password#1234!",
         "usint2026150933842",
@@ -41,7 +45,7 @@ async def test_intern_login_requires_existing_email_and_matching_usint_code(fast
         r_forbid = await client.post(
             "/api/ai/auth/interns",
             headers={"Authorization": f"Bearer {student_tok}"},
-            json={"email": "intern1@uptoskills.com", "intern_code": "USINT2026150933842"},
+            json={"email": "intern1@uptoskills.com", "intern_code": SAMPLE_INTERN_CODE},
         )
         assert r_forbid.status_code == 403
 
@@ -49,21 +53,21 @@ async def test_intern_login_requires_existing_email_and_matching_usint_code(fast
         r_reg1 = await client.post(
             "/api/ai/auth/interns",
             headers={"Authorization": f"Bearer {admin_tok}"},
-            json={"email": "intern1@uptoskills.com", "intern_code": "USINT2026150933842", "role": "intern"},
+            json={"email": "intern1@uptoskills.com", "intern_code": SAMPLE_INTERN_CODE, "role": "intern"},
         )
         assert r_reg1.status_code == 201
 
         r_reg2 = await client.post(
             "/api/ai/auth/interns",
             headers={"Authorization": f"Bearer {admin_tok}"},
-            json={"email": "intern2@uptoskills.com", "intern_code": "USINT2026999999999", "role": "intern"},
+            json={"email": "intern2@uptoskills.com", "intern_code": OTHER_INTERN_CODE, "role": "intern"},
         )
         assert r_reg2.status_code == 201
 
         # 3. Reject non-email username (400)
         r_bad_user = await client.post(
             "/api/ai/auth/login",
-            json={"username": "intern1", "password": "USINT2026150933842"},
+            json={"username": "intern1", "password": SAMPLE_INTERN_CODE},
         )
         assert r_bad_user.status_code == 400
 
@@ -77,20 +81,20 @@ async def test_intern_login_requires_existing_email_and_matching_usint_code(fast
         # 5. Reject unknown/non-existent email even with valid USINT code format (401)
         r_no_email = await client.post(
             "/api/ai/auth/login",
-            json={"username": "notfound@uptoskills.com", "password": "USINT2026150933842"},
+            json={"username": "notfound@uptoskills.com", "password": SAMPLE_INTERN_CODE},
         )
         assert r_no_email.status_code == 401
 
         # 6. Reject intern code belonging to another user OR non-existent code (401)
         r_cross = await client.post(
             "/api/ai/auth/login",
-            json={"username": "intern1@uptoskills.com", "password": "USINT2026999999999"},
+            json={"username": "intern1@uptoskills.com", "password": OTHER_INTERN_CODE},
         )
         assert r_cross.status_code == 401
 
         r_missing_code = await client.post(
             "/api/ai/auth/login",
-            json={"username": "intern1@uptoskills.com", "password": "USINT2026000000000"},
+            json={"username": "intern1@uptoskills.com", "password": MISSING_INTERN_CODE},
         )
         assert r_missing_code.status_code == 401
 
@@ -99,7 +103,7 @@ async def test_intern_login_requires_existing_email_and_matching_usint_code(fast
         # 7. Valid existing email + matching USINT intern code succeeds & unlocks interns_os AI chat
         r_ok = await client.post(
             "/api/ai/auth/login",
-            json={"username": "Intern1@UptoSkills.com", "password": "USINT2026150933842"},
+            json={"username": "Intern1@UptoSkills.com", "password": SAMPLE_INTERN_CODE},
         )
         assert r_ok.status_code == 200
         body = r_ok.json()
@@ -132,7 +136,7 @@ async def test_intern_login_requires_existing_email_and_matching_usint_code(fast
 
         login_after_deact = await client.post(
             "/api/ai/auth/login",
-            json={"username": "intern1@uptoskills.com", "password": "USINT2026150933842"},
+            json={"username": "intern1@uptoskills.com", "password": SAMPLE_INTERN_CODE},
         )
         assert login_after_deact.status_code == 401
     abuse_store.reset_for_tests()

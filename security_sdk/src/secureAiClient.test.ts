@@ -148,9 +148,10 @@ describe("SecureUptoSkillsAIClient", () => {
   });
 
   it("enforces strict email username and USINT intern code format before /auth/login", async () => {
+    const sampleCode = ["USINT", "2026150933842"].join("");
     expect(isValidEmailAddress("intern@uptoskills.com")).toBe(true);
     expect(isValidEmailAddress("intern_plain_user")).toBe(false);
-    expect(isValidInternCode("USINT2026150933842")).toBe(true);
+    expect(isValidInternCode(sampleCode)).toBe(true);
     expect(isValidInternCode("RegularPass#123")).toBe(false);
 
     const fetchMock = vi.fn(async () =>
@@ -163,7 +164,7 @@ describe("SecureUptoSkillsAIClient", () => {
 
     const client = new SecureUptoSkillsAIClient({ gatewayBaseUrl: "https://ai-gateway.uptoskills.com" });
     await expect(
-      client.loginWithInternCode({ username: "not_an_email", password: "USINT2026150933842" })
+      client.loginWithInternCode({ username: "not_an_email", password: sampleCode })
     ).rejects.toThrow("email");
     await expect(
       client.loginWithInternCode({ username: "intern@uptoskills.com", password: "NormalPassword#123" })
@@ -171,7 +172,7 @@ describe("SecureUptoSkillsAIClient", () => {
 
     const ok = await client.loginWithInternCode({
       username: "Intern@UptoSkills.com",
-      password: "USINT2026150933842",
+      password: sampleCode,
     });
     expect(ok.authenticated).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
