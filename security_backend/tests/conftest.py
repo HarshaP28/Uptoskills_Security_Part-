@@ -20,6 +20,7 @@ os.environ["GATEWAY_SIGNING_SECRET"] = "test-only-signing-secret-32-bytes-minimu
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["OPENAI_API_KEY"] = ""
 os.environ["REQUIRE_HTTPS"] = "false"
+os.environ.setdefault("VERIFY_EMAIL_DNS_MX", "false")
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:

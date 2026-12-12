@@ -84,7 +84,8 @@ class Settings(BaseSettings):
     password_reset_ttl_minutes: int = 15
     password_reset_max_attempts: int = 5
     password_reset_webhook_url: str = Field(default="", repr=False)
-    intern_code_regex: str = r"^USINT\d{13}$"
+    intern_code_regex: str = r"^USINT20\d{2}(?!0{9})\d{9}$"
+    verify_email_dns_mx: bool = True
 
     # Data Privacy & Retention Windows (Days / Hours)
     retention_conversations_days: int = 90

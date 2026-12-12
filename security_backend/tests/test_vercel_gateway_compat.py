@@ -3,11 +3,15 @@ from __future__ import annotations
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.security.abuse_guard import abuse_store
 from app.security.auth import issue_scoped_token
+from app.security.rate_limit import rate_limiter
 
 
 @pytest.mark.asyncio
 async def test_vercel_frontend_ai_gateway_contract(fastapi_app):
+    abuse_store.reset_for_tests()
+    rate_limiter.reset_for_tests()
     tok_admin = issue_scoped_token(subject="admin-seed", token_type="website_user", claims={"role": "admin"})
     transport = ASGITransport(app=fastapi_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

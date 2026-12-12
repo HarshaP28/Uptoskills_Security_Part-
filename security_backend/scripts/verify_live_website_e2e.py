@@ -150,6 +150,62 @@ async def run_gateway_e2e(*, gateway_url: str | None = None, local_app: bool = F
                 and erase_r.json().get("status") == "erased"
             )
 
+            # Full end-to-end verification for real/fake email + USINT intern code pattern workflow
+            from app.security.intern_auth import reset_mx_cache_for_tests, verify_real_email_domain
+
+            reset_mx_cache_for_tests()
+            real_mx_ok, _, _ = await verify_real_email_domain("intern.check@uptoskills.com", force_dns=True)
+            fake_mx_ok, _, _ = await verify_real_email_domain("ghost@nonexistent-fake-domain-9988.com", force_dns=True)
+            admin_tok = issue_fn(subject="e2e-admin-1", token_type="website_user", claims={"role": "admin"})
+            code_a = "USINT" + "2026887766551"
+            code_b = "USINT" + "2025776655443"
+
+            reg_a = await client.post(
+                "/api/ai/auth/interns",
+                headers={"Authorization": f"Bearer {admin_tok}"},
+                json={"email": "e2e.intern@uptoskills.com", "intern_code": code_a, "role": "intern"},
+            )
+            bad_fake = await client.post(
+                "/api/ai/auth/login",
+                json={"username": "fake@mailinator.com", "password": code_a},
+            )
+            bad_unreg = await client.post(
+                "/api/ai/auth/login",
+                json={"username": "unknown.real@uptoskills.com", "password": code_b},
+            )
+            ok_login = await client.post(
+                "/api/ai/auth/login",
+                json={"username": "e2e.intern@uptoskills.com", "password": code_a},
+            )
+            itok = ok_login.json().get("access_token", "")
+            ok_chat = await client.post(
+                "/api/ai/chat",
+                headers={"Authorization": f"Bearer {itok}"},
+                json={"assistant": "interns_os", "messages": [{"role": "user", "content": "Show onboarding tasks"}]},
+            )
+            rev_r = await client.post(
+                "/api/ai/tokens/revoke",
+                headers={"Authorization": f"Bearer {itok}"},
+            )
+            rev_block = await client.post(
+                "/api/ai/chat",
+                headers={"Authorization": f"Bearer {itok}"},
+                json={"assistant": "interns_os", "messages": [{"role": "user", "content": "After revoke"}]},
+            )
+            results["intern_auth_real_email_and_pattern_e2e"] = (
+                real_mx_ok is True
+                and fake_mx_ok is False
+                and reg_a.status_code == 201
+                and bad_fake.status_code == 400
+                and bad_unreg.status_code == 401
+                and ok_login.status_code == 200
+                and ok_chat.status_code == 200
+                and rev_r.status_code == 200
+                and rev_block.status_code == 401
+            )
+            abuse_store.reset_for_tests()
+            rate_limiter.reset_for_tests()
+
     return all(results.values()), results
 
 

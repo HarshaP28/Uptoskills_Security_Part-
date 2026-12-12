@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow non-secret USINT sample intern code test fixtures and documentation examples"
+regexes = [
+  '''USINT\d{13}'''
+]

@@ -20,6 +20,7 @@ from app.security.intern_auth import (
     register_intern_account,
     validate_email_username,
     validate_intern_code_format,
+    verify_real_email_domain,
 )
 from app.security.password_policy import (
     confirm_password_reset,
@@ -76,7 +77,7 @@ async def login_with_email_and_intern_code(
     ip_h = hash_value(request.client.host if request.client else "unknown")[:24]
     await abuse_store.assert_not_quarantined(ip_h)
 
-    ok_em, _, err_em = validate_email_username(body.username)
+    ok_em, _, err_em = await verify_real_email_domain(body.username)
     if not ok_em:
         await abuse_store.record_strike(ip_h)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err_em)

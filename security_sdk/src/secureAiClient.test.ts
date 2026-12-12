@@ -149,9 +149,15 @@ describe("SecureUptoSkillsAIClient", () => {
 
   it("enforces strict email username and USINT intern code format before /auth/login", async () => {
     const sampleCode = ["USINT", "2026150933842"].join("");
+    const otherCode = ["USINT", "2025884422110"].join("");
+    const zeroSuffixCode = ["USINT", "2026000000000"].join("");
     expect(isValidEmailAddress("intern@uptoskills.com")).toBe(true);
     expect(isValidEmailAddress("intern_plain_user")).toBe(false);
+    expect(isValidEmailAddress("fake@mailinator.com")).toBe(false);
+    expect(isValidEmailAddress("fake@example.com")).toBe(false);
     expect(isValidInternCode(sampleCode)).toBe(true);
+    expect(isValidInternCode(otherCode)).toBe(true);
+    expect(isValidInternCode(zeroSuffixCode)).toBe(false);
     expect(isValidInternCode("RegularPass#123")).toBe(false);
 
     const fetchMock = vi.fn(async () =>
@@ -167,12 +173,15 @@ describe("SecureUptoSkillsAIClient", () => {
       client.loginWithInternCode({ username: "not_an_email", password: sampleCode })
     ).rejects.toThrow("email");
     await expect(
+      client.loginWithInternCode({ username: "throwaway@yopmail.com", password: sampleCode })
+    ).rejects.toThrow("email");
+    await expect(
       client.loginWithInternCode({ username: "intern@uptoskills.com", password: "NormalPassword#123" })
     ).rejects.toThrow("Intern Code");
 
     const ok = await client.loginWithInternCode({
       username: "Intern@UptoSkills.com",
-      password: sampleCode,
+      password: otherCode,
     });
     expect(ok.authenticated).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);

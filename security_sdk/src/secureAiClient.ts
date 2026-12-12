@@ -58,14 +58,52 @@ const CLIENT_INJECTION_PATTERNS = [
 ];
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const EMAIL_STRICT_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
-const INTERN_CODE_RE = /^USINT\d{13}$/;
+const EMAIL_STRICT_RE =
+  /^[A-Za-z0-9](?:[A-Za-z0-9._%+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}$/;
+const DISPOSABLE_OR_FAKE_DOMAINS = new Set([
+  "mailinator.com",
+  "yopmail.com",
+  "tempmail.com",
+  "temp-mail.org",
+  "10minutemail.com",
+  "guerrillamail.com",
+  "guerrillamail.org",
+  "trashmail.com",
+  "getnada.com",
+  "fakeinbox.com",
+  "sharklasers.com",
+  "dispostable.com",
+  "maildrop.cc",
+  "burnermail.io",
+  "mailnesia.com",
+  "throwawaymail.com",
+  "mohmal.com",
+  "emailondeck.com",
+  "example.com",
+  "example.org",
+  "example.net",
+  "test.com",
+  "fake.com",
+  "invalid.com",
+  "dummy.com",
+  "localhost",
+]);
+const RESERVED_FAKE_SUFFIXES = [".test", ".example", ".invalid", ".localhost", ".local", ".internal"];
+const INTERN_CODE_RE = /^USINT20\d{2}(?!0{9})\d{9}$/;
 
 export function isValidEmailAddress(raw: string): boolean {
   if (!raw || raw !== raw.trim() || raw.length > 254 || raw.includes("..")) {
     return false;
   }
-  return EMAIL_STRICT_RE.test(raw);
+  const normalized = raw.toLowerCase();
+  if (!EMAIL_STRICT_RE.test(normalized)) {
+    return false;
+  }
+  const domain = normalized.split("@")[1] || "";
+  if (DISPOSABLE_OR_FAKE_DOMAINS.has(domain)) {
+    return false;
+  }
+  return !RESERVED_FAKE_SUFFIXES.some((s) => domain.endsWith(s));
 }
 
 export function isValidInternCode(raw: string): boolean {
